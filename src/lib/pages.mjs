@@ -13,7 +13,7 @@ import { esc, fmtInt, metaExcerpt } from './utils.mjs';
 import { icon } from './icons.mjs';
 import { T } from './strings.mjs';
 import { fill, loc, localizeLinks, pick } from './i18n.mjs';
-import { gameCard, toolCard, gameShell, GAME_RUNTIME_ICONS, toolShell, prose, faq } from './components.mjs';
+import { gameCard, toolCard, gameShell, GAME_RUNTIME_ICONS, toolShell, prose, faq, relatedTools } from './components.mjs';
 
 export { gameShell, GAME_RUNTIME_ICONS };
 
@@ -50,7 +50,7 @@ const crumbTrail = (lang, items) => `<nav class="crumbs" aria-label="Breadcrumb"
   ? `<span aria-current="page">${esc(name)}</span>`
   : `<a href="${esc(href)}">${esc(name)}</a>`)).join('<span class="crumb-sep" aria-hidden="true">/</span>')}</nav>`;
 
-const ogName = (lang, slug) => `/og/${lang === 'zh' ? 'zh-' : ''}${slug}.png`;
+const ogName = (lang, slug) => `/og/${lang === 'zh' ? 'zh-' : ''}${slug}.jpg`;
 
 /* ---------------- home ---------------- */
 
@@ -71,6 +71,7 @@ export function homePage(ctx, lang) {
     about: `<a href="${esc(loc('/about/', lang))}">${t(lang, 'home.aboutLink')}</a>`,
     contact: `<a href="${esc(loc('/contact/', lang))}">${t(lang, 'home.contactLink')}</a>`,
     privacy: `<a href="${esc(loc('/privacy/', lang))}">${t(lang, 'home.privacyLink')}</a>`,
+    changelog: `<a href="${esc(loc('/changelog/', lang))}">${t(lang, 'home.changelogLink')}</a>`,
   };
   return layout({
     site, lang, path: '/', title: '', description: pick(site.brand, 'description', lang), ogImage: ogName(lang, 'home'), jsonld, body: `
@@ -283,6 +284,7 @@ export function toolPage(ctx, tool, lang) {
   </header>
   <div class="container">${crumbTrail(lang, [[T(lang, 'crumb.home'), loc('/', lang)], [T(lang, 'crumb.tools'), loc('/tools/', lang)], [pick(tool, 'name', lang), loc(tool.path, lang)]])}</div>
   <div class="container">${toolShell(tool, lang)}</div>
+  <div class="container">${relatedTools(ctx.tools, tool.id, lang)}</div>
   <div class="container article-layout">
     ${toc(lang, tocItems)}
     <div class="article-body">
@@ -328,10 +330,54 @@ export function docPage(ctx, slug, doc, lang) {
   });
 }
 
+/**
+ * The changelog: what changed and when, written for a reader rather than for the repository.
+ * Entries come from data/changelog.json, so updating it never touches a template.
+ */
+export function changelogPage(ctx, lang) {
+  const { site, changelog } = ctx;
+  // Changelog entries keep both languages side by side as {en, zh}, rather than the
+  // {field, zh:{field}} shape the content files use: there is no single "English field".
+  const text = (entry, key) => (lang === 'zh' ? entry.zh : entry.en) || {};
+  const entries = (changelog.entries || []).map((entry) => `
+    <li class="cl-entry">
+      <time class="cl-date" datetime="${esc(entry.date)}">${esc(entry.date)}</time>
+      <div class="cl-body">
+        <h2>${esc(text(entry, 'title').title || '')}</h2>
+        <ul>${(text(entry, 'title').items || []).map((item) => `<li>${esc(item)}</li>`).join('')}</ul>
+      </div>
+    </li>`).join('');
+
+  return layout({
+    site, lang, path: '/changelog/', title: T(lang, 'cl.title'), description: T(lang, 'cl.lead'),
+    jsonld: [
+      {
+        '@context': 'https://schema.org', '@type': 'WebPage', name: T(lang, 'cl.title'),
+        url: site.baseUrl + loc('/changelog/', lang), inLanguage: lang === 'zh' ? 'zh-CN' : 'en',
+        description: T(lang, 'cl.lead'),
+      },
+      crumbsJson([['Home', '/'], [T(lang, 'cl.title'), '/changelog/']], lang),
+    ],
+    body: `
+<header class="container page-head">
+  <p class="eyebrow">${t(lang, 'cl.eyebrow')}</p>
+  <h1>${t(lang, 'cl.title')}</h1>
+  <p class="lead">${t(lang, 'cl.lead')}</p>
+</header>
+<div class="container">${crumbTrail(lang, [['Home', '/'], [t(lang, 'cl.title'), '/changelog/']])}</div>
+<section class="container section">
+  <ol class="changelog">${entries}</ol>
+</section>`,
+  });
+}
+
 export function notFoundPage(ctx) {
-  const { site, games } = ctx;
+  const { site, games, tools } = ctx;
   const lang = 'en';
   const game = games[0];
+  // Concrete destinations, taken from the data so a renamed tool cannot leave a dead link
+  // on the one page that is already about a dead link.
+  const suggestions = [...tools.slice(0, 2).map((x) => [loc(x.path, lang), pick(x, 'name', lang)]), [game.path, pick(game, 'name', lang)]];
   return layout({
     site, lang, path: '/404.html', title: 'Page not found', description: 'That page does not exist. Head back to the games, or start again from the home page.', robots: 'noindex', noAlternates: true,
     body: `
@@ -347,6 +393,8 @@ export function notFoundPage(ctx) {
     <a class="btn" href="/tools/">${t(lang, 'nf.tools')}</a>
     <a class="btn" href="/">${t(lang, 'nf.home')}</a>
   </div>
+  <p class="nf-suggest-label">${t(lang, 'nf.suggest')}</p>
+  <ul class="nf-suggest">${suggestions.map(([href, label]) => `<li><a href="${esc(href)}">${esc(label)}</a></li>`).join('')}</ul>
 </section>`,
   });
 }

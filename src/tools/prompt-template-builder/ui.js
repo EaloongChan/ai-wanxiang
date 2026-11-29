@@ -48,6 +48,11 @@ function render() {
     : (filled.missing.length
       ? fillText(S(filled.missing.length === 1 ? 'tu.pt.missingOne' : 'tu.pt.missingMany'), { n: filled.missing.length })
       : ''));
+  // Missing blanks are pointed at the first empty field, not just described.
+  if (!tooMany && filled.missing.length) {
+    const first = vars.querySelector(`input[data-var="${CSS.escape(filled.missing[0])}"]`);
+    if (first) first.setAttribute('aria-invalid', 'true');
+  }
 }
 
 if (pick && custom && vars && out) {
@@ -71,7 +76,22 @@ if (pick && custom && vars && out) {
     render();
   };
 
-  pick.innerHTML = PROMPT_INDEX.map((p) => `<option value="${p.id}">${p.title}</option>`).join('');
+  // 86 templates in one dropdown is a wall; a search box narrows it to what the reader
+  // already has in mind. Filtering only rebuilds the options, it never replaces the text
+  // the reader is editing.
+  const fillPick = (query = '') => {
+    const q = query.trim().toLowerCase();
+    const list = q ? PROMPT_INDEX.filter((p) => p.title.toLowerCase().includes(q)) : PROMPT_INDEX;
+    const keep = pick.value;
+    pick.innerHTML = list.length
+      ? list.map((p) => `<option value="${p.id}">${p.title}</option>`).join('')
+      : `<option value="">${S('tu.pt.noMatch')}</option>`;
+    if (list.some((p) => p.id === keep)) pick.value = keep;
+  };
+
+  const search = document.getElementById('ptSearch');
+  if (search) search.addEventListener('input', () => fillPick(search.value));
+  fillPick();
   pick.addEventListener('change', () => { loadTexts().then(applyPick); });
   custom.addEventListener('input', () => { renderVars(); render(); });
   vars.addEventListener('input', render);

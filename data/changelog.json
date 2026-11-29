@@ -1,0 +1,64 @@
+{
+  "$comment": "Real changes, newest first. One entry per release batch; items are what a visitor would notice, not a commit list.",
+  "entries": [
+    {
+      "date": "2026-11-29",
+      "en": {
+        "title": "Deeper runs, shareable tools",
+        "items": [
+          "The game now has three specialisations to choose between, district rules that change how a place plays, a charged swing and a combo burst.",
+          "Forty achievements, five of them for how you play rather than how much you grind.",
+          "Prestige hands back a mechanic: blueprints, a district reroll and a head start.",
+          "Tools remember their inputs in the address bar, show the numbers as drawings, and can save a share card.",
+          "Site search (Ctrl-K), wider field-error feedback, and a more useful 404."
+        ]
+      },
+      "zh": {
+        "title": "更深的局内选择，可分享的工具",
+        "items": [
+          "游戏加入三条专精、区域规则、蓄力重击与连击爆发。",
+          "成就扩到 40 条，其中 5 条看的是玩法而不是刷量。",
+          "传承开始给回机制：图纸、重掷区域规则、先手。",
+          "工具把输入写进地址栏，结果配图解，还能存成分享卡。",
+          "站内搜索（Ctrl-K）、更明确的字段报错、更有用的 404。"
+        ]
+      }
+    },
+    {
+      "date": "2026-11-28",
+      "en": {
+        "title": "Chinese version",
+        "items": [
+          "Every page now exists in English at the root and Chinese under /zh, with matching hreflang and sitemap entries.",
+          "The language pill in the header switches to the same page in the other language. No cookie, no automatic redirect."
+        ]
+      },
+      "zh": {
+        "title": "中文版上线",
+        "items": [
+          "每个页面都有英文（根路径）与中文（/zh）两份，hreflang 与站点地图同步标注。",
+          "页头的语言按钮会切到同一页面的另一种语言。不写 Cookie，也不做自动跳转。"
+        ]
+      }
+    },
+    {
+      "date": "2026-11-28",
+      "en": {
+        "title": "Rebuilt as Ealoong Arcade",
+        "items": [
+          "Replaced the old AI tools directory with one original idle game and five gamer tools.",
+          "373 old addresses redirect to the closest new page; the old open dataset stays at /api/legacy.",
+          "Everything runs in the browser with no account and no third-party scripts."
+        ]
+      },
+      "zh": {
+        "title": "重做为 Ealoong Arcade",
+        "items": [
+          "原来的 AI 工具导航换成一款原创放置游戏和五个玩家工具。",
+          "373 条旧地址跳到最接近的新页面；旧的开放数据集保留在 /api/legacy。",
+          "全部在浏览器里运行，不用注册，也没有第三方脚本。"
+        ]
+      }
+    }
+  ]
+}

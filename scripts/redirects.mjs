@@ -49,7 +49,8 @@ export function buildRules() {
     { source: '/learn/(.*)', destination: '/', permanent: true },
     { source: '/glossary/(.*)', destination: '/', permanent: true },
     { source: '/prompts', destination: '/tools/prompt-template-builder/', permanent: true },
-    { source: '/(compare|saved|search|open-data|changelog)', destination: '/', permanent: true },
+    // /changelog/ is a real page now, so it is deliberately absent from this list.
+    { source: '/(compare|saved|search|open-data)', destination: '/', permanent: true },
     { source: '/(feed|rss).xml', destination: '/', permanent: true },
     // The open dataset stays where its users can find it.
     { source: `/api/(${legacyDataset.join('|')}).json`, destination: '/api/legacy/$1.json', permanent: true },

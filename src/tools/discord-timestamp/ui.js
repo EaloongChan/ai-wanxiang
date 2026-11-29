@@ -1,5 +1,12 @@
 import { buildCodes, localToEpoch, parseCode, presets, preview, toInputs } from './core.js';
-import { bindCopy, fillText, onInput, showError, str, setText, trackTool } from '../shared-ui.js';
+import { bindCopy, fillText, mountShareCard, onInput, showError, str, setText, trackTool } from '../shared-ui.js';
+import { readParams, writeParams } from '../url-state.js';
+import { saveCard } from '../share-card.js';
+
+const SCHEMA = {
+  date: { type: 'text', maxLength: 10, fallback: '' },
+  time: { type: 'text', maxLength: 5, fallback: '' },
+};
 
 const escAttr = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const S = str;
@@ -17,6 +24,7 @@ const list = document.getElementById('tsList');
 const decode = document.getElementById('tsDecode');
 
 function render() {
+  writeParams({ date: document.getElementById('tsDate').value, time: document.getElementById('tsTime').value }, SCHEMA);
   const epoch = localToEpoch(document.getElementById('tsDate').value, document.getElementById('tsTime').value);
   if (epoch === null) {
     showError(document.getElementById('toolError'), S('err.pickDate'));
@@ -47,9 +55,10 @@ function readDecode() {
 
 const form = document.getElementById('toolForm');
 if (form && list) {
+  const fromLink = readParams(SCHEMA);
   const initial = toInputs(Date.now() / 1000);
-  document.getElementById('tsDate').value = initial.date;
-  document.getElementById('tsTime').value = initial.time;
+  document.getElementById('tsDate').value = fromLink.date || initial.date;
+  document.getElementById('tsTime').value = fromLink.time || initial.time;
   setText(document.getElementById('tsZone'), fillText(S('tu.tz'), { tz: Intl.DateTimeFormat().resolvedOptions().timeZone || '' }));
   onInput(form, render);
   form.addEventListener('click', (e) => {
@@ -62,5 +71,20 @@ if (form && list) {
   });
   bindCopy(list);
   decode.addEventListener('input', readDecode);
+  // The first two codes are the ones people post most; the card carries those.
+  mountShareCard(document.getElementById('toolResult'), () => {
+    const rows = [...list.querySelectorAll('.copy-row')].slice(0, 3).map((row) => {
+      const label = (row.querySelector('.copy-label') || {}).textContent || '';
+      const code = (row.querySelector('code') || {}).textContent || '';
+      return [label.trim(), code.trim()];
+    });
+    return {
+      title: `${document.getElementById('tsDate').value} ${document.getElementById('tsTime').value}`,
+      subtitle: 'Discord timestamps that show in every timezone',
+      rows,
+      footer: 'Discord timestamp generator · ealoongchan.top',
+      accent: '#3fd6c5',
+    };
+  }, saveCard, 'discord-timestamp.png');
   render();
 }

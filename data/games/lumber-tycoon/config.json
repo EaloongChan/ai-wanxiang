@@ -9,6 +9,40 @@
 
   "tiers": { "Common": "常见", "Uncommon": "罕见", "Rare": "稀有", "Epic": "史诗", "Legendary": "传说" },
 
+  "$branches": "Three specialisations. You may take two per run, and only after buying 4 levels in that branch: that is the choice that makes run two different from run one. Effects use the same stat names as upgrades so derived() can fold them in one loop.",
+  "branchOf": {
+    "axe": "axe", "value": "axe", "heavyhead": "axe", "rhythm": "axe",
+    "choppers": "rig", "sawblade": "rig", "winding": "rig", "twin": "rig", "quickwind": "rig",
+    "overdrive": "clockwork", "reserve": "clockwork", "longspring": "clockwork"
+  },
+  "branches": [
+    { "id": "axe", "gate": 4, "name": "Axemanship", "desc": "+1 damage per swing, +5% critical chance.", "effect": { "click": 1, "crit": 0.05 }, "zh": { "name": "斧技", "desc": "每次挥砍伤害 +1，暴击率 +5%。" } },
+    { "id": "rig", "gate": 4, "name": "Automation", "desc": "Choppers swing 0.12 s sooner and hit 5 harder.", "effect": { "interval": 0.12, "autoPower": 5 }, "zh": { "name": "机械", "desc": "砍伐机每次快 0.12 秒，伤害 +5。" } },
+    { "id": "clockwork", "gate": 4, "name": "Clockwork", "desc": "Combo window +1 s, combo bonus +5%, offline efficiency +10%.", "effect": { "comboWindow": 1, "comboBonus": 0.05, "offline": 0.1 }, "zh": { "name": "钟表", "desc": "连击窗口 +1 秒，连击加成 +5%，离线效率 +10%。" } }
+  ],
+
+  "$modifiers": "One per district, rolled when you arrive. They are the risk/reward knob: harder wood pays more, loose gears drop extra.",
+  "modifiers": [
+    { "id": "plain", "name": "Still Air", "desc": "Nothing unusual here.", "effect": {}, "zh": { "name": "无风", "desc": "这里没什么特别的。" } },
+    { "id": "dense", "name": "Dense Growth", "desc": "Trees have 40% more health and pay 80% more.", "effect": { "treeHp": 1.4, "yield": 1.8 }, "zh": { "name": "密林", "desc": "树的耐久 +40%，产出 +80%。" } },
+    { "id": "brittle", "name": "Brittle Bark", "desc": "Trees fall 25% faster but pay 20% less.", "effect": { "treeHp": 0.75, "yield": 0.8 }, "zh": { "name": "脆皮", "desc": "树更容易倒（耐久 -25%），但产出 -20%。" } },
+    { "id": "sappy", "name": "Sappy Season", "desc": "Every hit pays 25% more.", "effect": { "yield": 1.25 }, "zh": { "name": "流脂季", "desc": "每次挥砍的产出 +25%。" } },
+    { "id": "geared", "name": "Loose Gears", "desc": "Every tree that drops gears drops one extra.", "effect": { "gear": 1 }, "zh": { "name": "松动的齿轮", "desc": "会掉齿轮的树，多掉 1 个。" } },
+    { "id": "calm", "name": "Calm Air", "desc": "Combo window 0.6 s wider, but 10% less Sparkwood.", "effect": { "comboWindow": 0.6, "yield": 0.9 }, "zh": { "name": "静风", "desc": "连击窗口 +0.6 秒，但星火木 -10%。" } }
+  ],
+
+  "skills": {
+    "charge": { "maxHoldMs": 1200, "maxMult": 2.4 },
+    "burst": { "minCombo": 15, "mult": 2.5 }
+  },
+
+  "$prestigeUnlocks": "Prestige has to unlock mechanics, not only multiply a number. Ordered by prestiges count.",
+  "prestigeUnlocks": [
+    { "at": 1, "id": "blueprint", "name": "Blueprints", "desc": "Keep the strongest upgrade at a quarter of its level into the next run.", "zh": { "name": "图纸", "desc": "下一局保留最强的那项升级（按四分之一等级）。" } },
+    { "at": 3, "id": "reroll", "name": "Recalibrate", "desc": "Reroll a district's modifier once per district.", "zh": { "name": "重新校准", "desc": "每个区域可以重掷一次修饰词。" } },
+    { "at": 5, "id": "headstart", "name": "Head Start", "desc": "Every new run begins with one chopper.", "zh": { "name": "先手", "desc": "每局开局就有一台砍伐机。" } }
+  ],
+
   "combo": {
     "baseWindow": 2,
     "step": 10,

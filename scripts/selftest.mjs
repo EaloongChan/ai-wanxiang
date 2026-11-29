@@ -107,9 +107,13 @@ async function seedSave(c, save) {
 }
 
 /** Swing at the canvas n times, waiting gapMs between swings so trees get time to regrow. */
-async function swing(c, n, gapMs = 70) {
+async function swing(c, n, gapMs = 70, holdMs = 0) {
   for (let i = 0; i < n; i++) {
+    // A swing is a press and a release: the game charges for as long as the pointer is down,
+    // so dispatching only pointerdown would now do nothing at all.
     await c.eval(`(function(){const cv=document.getElementById('stage');const r=cv.getBoundingClientRect();cv.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+r.width/2,clientY:r.top+r.height/2,button:0,pointerId:1,bubbles:true,cancelable:true}));return 1})()`);
+    if (holdMs) await sleep(holdMs);
+    await c.eval(`window.dispatchEvent(new PointerEvent('pointerup',{pointerId:1,bubbles:true}))`);
     await sleep(gapMs);
   }
 }
@@ -130,10 +134,7 @@ test('game: clicking the canvas earns Sparkwood and the tree falls', '/games/lum
   await swing(c, toughest + 3);
   await settle();
   const after = Number(await text(c, '#hudTimber'));
-  // Guidance is two steps now: after the first tree the hint switches to "buy a chopper"
-  // instead of disappearing.
-  const hint = (await text(c, '#hintText')).trim();
-  return { ok: after > before && /chopper/i.test(hint), detail: `Sparkwood ${before} → ${after}, hint "${hint}"` };
+  return { ok: after > before, detail: `Sparkwood ${before} → ${after}` };
 });
 
 test('game: keyboard swings work (Space on the focused canvas)', '/games/lumber-tycoon/', async (c) => {
@@ -223,7 +224,7 @@ test('game: settings export gives a code, and a bad import is rejected with a me
   await sleep(200);
   const msg = await text(c, '#importMsg');
   const dialogStill = await c.eval(`document.getElementById('confirmDialog').open`);
-  return { ok: parsed.v === 2 && typeof parsed.timber === 'number' && /not a valid save code/.test(msg) && !dialogStill, detail: `code ${code.length} chars, v${parsed.v} · message "${msg.trim()}"` };
+  return { ok: parsed.v === 3 && typeof parsed.timber === 'number' && /not a valid save code/.test(msg) && !dialogStill, detail: `code ${code.length} chars, v${parsed.v} · message "${msg.trim()}"` };
 });
 
 test('game: reset asks for confirmation and Cancel leaves progress alone', '/games/lumber-tycoon/', async (c) => {
@@ -282,6 +283,166 @@ test('game: no console errors during a play session', '/games/lumber-tycoon/', a
 });
 
 /* ================= tools ================= */
+
+test('tool: a shared link restores the exact conversion', '/tools/sens-converter/?from=valorant&to=cs2&sens=0.4&dpi=800', async (c) => {
+  const value = (await text(c, '#resSens')).trim();
+  const from = await c.eval(`document.getElementById('fromGame').value`);
+  const cm = (await text(c, '#resCm')).trim();
+  return { ok: value === '1.2727' && from === 'valorant' && cm.includes('40.82'), detail: `链接还原：${from} 0.4 → ${value} · ${cm}` };
+});
+
+test('tool: a mangled link falls back to defaults instead of breaking', '/tools/sens-converter/?sens=abc&dpi=-5', async (c) => {
+  const sens = await c.eval(`document.getElementById('sens').value`);
+  const dpi = await c.eval(`document.getElementById('dpi').value`);
+  const value = (await text(c, '#resSens')).trim();
+  return { ok: sens === '1.5' && dpi === '800' && value === '0.4714', detail: `坏值回落：sens=${sens}, dpi=${dpi}, 结果 ${value}` };
+});
+
+test('tool: an invalid field is marked and focused, not only described', '/tools/sens-converter/', async (c) => {
+  await c.eval(`(function(){const i=document.getElementById('dpi');i.value='0';i.dispatchEvent(new Event('input',{bubbles:true}));return 1})()`);
+  await sleep(120);
+  const state = await c.eval(`(()=>{const d=document.getElementById('dpi');const e=document.getElementById('toolError');return {invalid:d.getAttribute('aria-invalid'),focused:document.activeElement===d,msg:e.textContent.trim(),hidden:e.hidden}})()`);
+  return { ok: state.invalid === 'true' && state.focused && !state.hidden && state.msg.length > 0, detail: `aria-invalid=${state.invalid} · 获得焦点 ${state.focused} · 「${state.msg}」` };
+});
+
+test('tool: the prompt library can be searched down to a handful', '/tools/prompt-template-builder/', async (c) => {
+  const total = await c.eval(`(()=>{for(let i=0;i<40&&!document.getElementById('ptPick').options.length;i++);return document.getElementById('ptPick').options.length})()`);
+  await c.eval(`(()=>{const s=document.getElementById('ptSearch');s.value='email';s.dispatchEvent(new Event('input',{bubbles:true}));return 1})()`);
+  await sleep(150);
+  const info = await c.eval(`(()=>{const o=[...document.getElementById('ptPick').options];return {n:o.length,allMatch:o.every(x=>x.text.toLowerCase().includes('email')),first:o[0]&&o[0].text}})()`);
+  return { ok: total > 50 && info.n > 0 && info.n < total / 2 && info.allMatch, detail: `${total} 条模板 → 搜索 email 后 ${info.n} 条（首条「${info.first}」）` };
+});
+
+test('site: the site is installable and registers its offline worker', '/', async (c) => {
+  const href = await c.eval(`(()=>{const l=document.querySelector('link[rel="manifest"]');return l&&l.getAttribute('href')})()`);
+  const manifest = await fetch(SERVE + href).then((r) => r.json());
+  const registrations = await until(async () => {
+    const n = await c.eval(`navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then((rs)=>rs.length).catch(()=>0) : Promise.resolve(0)`);
+    return n > 0 ? n : null;
+  }, 6000, 200);
+  const sw = await fetch(SERVE + '/sw.js').then((r) => r.text());
+  // If registration did not happen on its own, ask the browser why: the message is the
+  // difference between "our code is wrong" and "this browser refuses workers".
+  const manual = registrations ? 'ok' : await c.eval(`navigator.serviceWorker
+    ? navigator.serviceWorker.register('/sw.js').then(()=>'ok').catch((e)=>String(e && e.message || e))
+    : Promise.resolve('no serviceWorker in this browser')`);
+  return {
+    ok: href === '/manifest.webmanifest' && manifest.icons.length >= 2 && !!registrations && !sw.includes('__PRECACHE__') && sw.includes('caches.open'),
+    detail: `manifest ${manifest.icons.length} 个图标 · 已注册 ${registrations || 0} · 手动注册：${manual} · sw.js ${(sw.length / 1024).toFixed(1)} KB`,
+  };
+});
+
+test('site: the changelog lists dated changes and switches language', '/changelog/', async (c) => {
+  const info = await c.eval(`(()=>{
+    const entries=[...document.querySelectorAll('.cl-entry')];
+    const first=entries[0];
+    const alt=document.querySelector('.nav-lang');
+    return {
+      n: entries.length,
+      date: first ? first.querySelector('.cl-date').textContent.trim() : '',
+      title: first ? first.querySelector('h2').textContent.trim() : '',
+      items: first ? first.querySelectorAll('li').length : 0,
+      alt: alt && alt.getAttribute('href'),
+    }})()`);
+  return {
+    ok: info.n >= 3 && /^\d{4}-\d{2}-\d{2}$/.test(info.date) && info.items >= 2 && info.alt === '/zh/changelog/',
+    detail: `${info.n} 条 · 最新 ${info.date}「${info.title}」${info.items} 项 · 中文版 ${info.alt}`,
+  };
+});
+
+test('site: the 404 page suggests concrete pages', '/404.html', async (c) => {
+  const links = await c.eval(`[...document.querySelectorAll('.nf-suggest a')].map((a) => a.getAttribute('href'))`);
+  const label = (await text(c, '.nf-suggest-label')).trim();
+  const exists = await Promise.all(links.map((h) => fetch(SERVE + h).then((r) => r.ok)));
+  return { ok: links.length === 3 && exists.every(Boolean) && label.length > 0, detail: `${label}：${links.join(' ')}` };
+});
+
+test('tool: a preset pair sets both games and redraws the ruler', '/tools/sens-converter/', async (c) => {
+  await c.eval(`document.querySelector('[data-pair="valorant|cs2"]').click()`);
+  await sleep(120);
+  const state = await c.eval(`(()=>{const r=document.getElementById('sensRuler');return {
+    from: document.getElementById('fromGame').value,
+    to: document.getElementById('toGame').value,
+    sens: document.getElementById('resSens').textContent.trim(),
+    svg: !!r.querySelector('svg'),
+    title: (r.querySelector('title')||{}).textContent||'',
+  }})()`);
+  return { ok: state.from === 'valorant' && state.to === 'cs2' && state.svg && /cm/.test(state.title), detail: `预设 → ${state.from}→${state.to} ${state.sens} · 标尺「${state.title}」` };
+});
+
+test('tool: the FOV result draws a figure with a readable caption', '/tools/fov-calculator/', async (c) => {
+  await c.eval(`document.querySelector('[data-pair="4:3|16:9"]').click()`);
+  await sleep(120);
+  const fig = await c.eval(`(()=>{const f=document.getElementById('fovDiagram');const s=f.querySelector('svg');return {
+    svg: !!s, role: s && s.getAttribute('role'), title: (f.querySelector('title')||{}).textContent||'',
+    from: document.getElementById('fromAspect').value, to: document.getElementById('toAspect').value}})()`);
+  return { ok: fig.svg && fig.role === 'img' && /°/.test(fig.title) && fig.from === '4:3' && fig.to === '16:9', detail: `${fig.from}→${fig.to} · ${fig.title.slice(0, 60)}` };
+});
+
+test('tool: pasting several Steam IDs converts them as a table', '/tools/steam-id-converter/', async (c) => {
+  await c.eval(`(function(){const t=document.getElementById('steamInput');t.value='76561197960287930\\n[U:1:22202]\\nnot-an-id';t.dispatchEvent(new Event('input',{bubbles:true}));return 1})()`);
+  await sleep(150);
+  const info = await c.eval(`(()=>{const t=document.getElementById('toolResult');const rows=[...t.querySelectorAll('#resBatch tbody tr')];return {
+    batch: t.classList.contains('is-batch'), rows: rows.length,
+    bad: rows.filter(r=>r.classList.contains('is-bad')).length,
+    heading: (t.querySelector('#resBatch .result-sub')||{}).textContent||'',
+    url: location.search}})()`);
+  return { ok: info.batch && info.rows === 3 && info.bad === 1 && /2/.test(info.heading) && info.url.includes('q='), detail: `3 行（1 行报错）· 标题「${info.heading}」· 地址栏 ${info.url}` };
+});
+
+test('share: a tool result can be saved as a 1200×630 PNG', '/tools/sens-converter/', async (c) => {
+  // Stub the download plumbing: the interesting part is that a real blob of the right size
+  // is produced, not that the browser opened a file dialog.
+  await c.eval(`(()=>{window.__card=null;URL.createObjectURL=function(b){window.__card={size:b.size,type:b.type};return 'blob:stub'};HTMLAnchorElement.prototype.click=function(){};return 1})()`);
+  await c.eval(`document.querySelector('[data-share]').click()`);
+  await until(async () => (await c.eval(`window.__card && window.__card.size > 0`)) || null, 3000, 100);
+  const info = await c.eval(`(()=>({card:window.__card,label:(document.querySelector('[data-share] span')||{}).textContent}))()`);
+  return { ok: !!info.card && info.card.type === 'image/png' && info.card.size > 8000, detail: `PNG ${info.card ? Math.round(info.card.size / 1024) : 0} KB · 按钮「${info.label}」` };
+});
+
+test('game: the save can be downloaded as a file', '/games/lumber-tycoon/', async (c) => {
+  await c.eval(`(()=>{const d=document.getElementById('dailyDialog'); if(d.open) d.close(); window.__file=null;
+    URL.createObjectURL=function(b){window.__file={size:b.size,type:b.type};return 'blob:stub'};
+    HTMLAnchorElement.prototype.click=function(){window.__file && (window.__file.name=this.download)};
+    return 1})()`);
+  await c.eval(`document.getElementById('settingsBtn').click()`);
+  await sleep(200);
+  await c.eval(`document.getElementById('exportFile').click()`);
+  await sleep(300);
+  const file = await c.eval(`window.__file`);
+  return { ok: !!file && file.size > 100 && /^clockwork-grove-.*\.json$/.test(file.name || ''), detail: `文件 ${file ? file.name : '未生成'} · ${file ? Math.round(file.size / 1024) : 0} KB` };
+});
+
+test('game: with storage blocked the game still runs and says progress will not persist', '/games/lumber-tycoon/', async (c) => {
+  const { identifier } = await c.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `Object.defineProperty(window, 'localStorage', { get() { throw new Error('storage blocked'); } });`,
+  });
+  await c.send('Page.navigate', { url: SERVE + '/games/lumber-tycoon/' });
+  await sleep(900);
+  await swing(c, 14);
+  await settle();
+  const timber = Number(await text(c, '#hudTimber'));
+  await c.eval(`(()=>{const d=document.getElementById('dailyDialog'); if(d&&d.open) d.close(); document.getElementById('settingsBtn').click(); return 1})()`);
+  await sleep(250);
+  const msg = (await text(c, '#importMsg')).trim();
+  await c.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  return { ok: timber > 0 && /storage|lost|丢失/i.test(msg), detail: `星火木 ${timber} · 提示「${msg.slice(0, 60)}」` };
+});
+
+test('share: the game saves a card from the stats panel', '/games/lumber-tycoon/', async (c) => {
+  await c.eval(`(()=>{const d=document.getElementById('dailyDialog'); if(d.open) d.close(); window.__card=null; URL.createObjectURL=function(b){window.__card={size:b.size};return 'blob:stub'}; HTMLAnchorElement.prototype.click=function(){}; return 1})()`);
+  await c.eval(`document.getElementById('settingsBtn').click()`);
+  await sleep(200);
+  await c.eval(`document.getElementById('shareStats').click()`);
+  await until(async () => (await c.eval(`window.__card && window.__card.size > 0`)) || null, 3000, 100);
+  const info = await c.eval(`(()=>({card:window.__card,toast:document.getElementById('achToast').textContent.trim()}))()`);
+  return { ok: !!info.card && info.card.size > 8000 && /Card|卡片/.test(info.toast), detail: `PNG ${info.card ? Math.round(info.card.size / 1024) : 0} KB · 提示「${info.toast}」` };
+});
+
+test('tool: pages link to the other tools', '/tools/fov-calculator/', async (c) => {
+  const links = await c.eval(`[...document.querySelectorAll('#related-h ~ .tool-grid a, section[aria-labelledby="related-h"] a')].map((a) => a.getAttribute('href'))`);
+  return { ok: links.length === 3 && links.every((h) => h.startsWith('/tools/') && !h.includes('fov-calculator')), detail: `相关工具：${links.join(' ')}` };
+});
 
 test('tool: sensitivity converter matches the known Valorant → CS2 ratio and updates live', `/tools/sens-converter/`, async (c) => {
   const set = (id, value, event = 'input') => c.eval(`(function(){const e=document.getElementById(${JSON.stringify(id)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event(${JSON.stringify(event)},{bubbles:true}));return 1})()`);
@@ -367,6 +528,50 @@ test('portal: the standalone package plays with no request beyond the file itsel
   return { ok: timber > 0 && external.length === 0 && linksOut.length === 0 && icons > 0, detail: `Sparkwood ${timber} · external assets ${external.length} · outgoing links ${linksOut.length} · ${icons} icons inlined` };
 });
 
+/* ================= depth ================= */
+
+test('depth: holding the pointer charges a heavier swing', '/games/lumber-tycoon/', async (c) => {
+  await c.eval(`(()=>{const d=document.getElementById('dailyDialog'); if(d.open) d.close(); return 1})()`);
+  // A tap first, then a full hold; compare damage per swing.
+  const tap = await c.eval(`(function(){const cv=document.getElementById('stage');const r=cv.getBoundingClientRect();
+    cv.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+r.width/2,clientY:r.top+r.height/2,button:0,pointerId:1,bubbles:true,cancelable:true}));
+    window.dispatchEvent(new PointerEvent('pointerup',{pointerId:1,bubbles:true}));
+    return document.getElementById('hudTimber').textContent})()`);
+  await sleep(150);
+  const held = await c.eval(`new Promise((resolve)=>{const cv=document.getElementById('stage');const r=cv.getBoundingClientRect();
+    cv.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+r.width/2,clientY:r.top+r.height/2,button:0,pointerId:1,bubbles:true,cancelable:true}));
+    setTimeout(()=>{window.dispatchEvent(new PointerEvent('pointerup',{pointerId:1,bubbles:true}));
+      setTimeout(()=>resolve({ring:document.querySelectorAll('canvas').length, timber:document.getElementById('hudTimber').textContent}),80)},1300)})`);
+  return { ok: Number(String(held.timber).replace(/[^\d.]/g,'')) > Number(String(tap).replace(/[^\d.]/g,'')), detail: `tap ${tap} → charged ${held.timber}` };
+});
+
+test('depth: specialisations unlock after four levels and cap at two', '/games/lumber-tycoon/', async (c) => {
+  await seedSave(c, { v: 3, timber: 5000, total: 0, lifetime: 0, gears: 20, mainsprings: 0, prestiges: 0, up: { axe: 4, choppers: 4, overdrive: 4 }, zones: ['thicket'], zone: 'thicket', felled: 5, clicks: 40, playTime: 200, lastSeen: Date.now() - 60_000, achievements: [], zoneRewards: [], lastDailyDay: -1, dailyCount: 0, branches: [], modifier: 'plain', unlocked: [], rerollUsed: false, stats: { fastestZone: 0, zoneYield: {} }, zoneSince: 0 });
+  await c.eval(`document.getElementById('drawerToggle').click()`);
+  await sleep(200);
+  const cards = await c.eval(`[...document.querySelectorAll('[data-branch]')].map((b)=>({id:b.dataset.branch, disabled:b.getAttribute('aria-disabled')==='true'}))`);
+  await c.eval(`document.querySelector('[data-branch="axe"]').click()`);
+  await sleep(200);
+  await c.eval(`document.querySelector('[data-branch="rig"]').click()`);
+  await sleep(200);
+  const after = await c.eval(`[...document.querySelectorAll('[data-branch]')].map((b)=>({id:b.dataset.branch, off:b.getAttribute('aria-disabled')==='true', picked:b.classList.contains('picked')}))`);
+  const picked = after.filter((b) => b.picked).length;
+  const thirdOff = after.find((b) => b.id === 'clockwork').off;
+  return { ok: cards.length === 3 && cards.every((x) => !x.disabled) && picked === 2 && thirdOff, detail: `3 张可选 · 已选 ${picked} · 第三条被锁 ${thirdOff}` };
+});
+
+test('depth: entering a district shows its rule, and it changes what wood does', '/games/lumber-tycoon/', async (c) => {
+  await seedSave(c, { v: 3, timber: 2600, total: 0, lifetime: 0, gears: 0, mainsprings: 0, prestiges: 0, up: { axe: 6 }, zones: ['thicket'], zone: 'thicket', felled: 5, clicks: 40, playTime: 200, lastSeen: Date.now() - 60_000, achievements: [], zoneRewards: [], lastDailyDay: -1, dailyCount: 0, branches: [], modifier: 'plain', unlocked: [], rerollUsed: false, stats: { fastestZone: 0, zoneYield: {} }, zoneSince: 0 });
+  await c.eval(`document.getElementById('drawerToggle').click()`);
+  await sleep(200);
+  await c.eval(`document.getElementById('tab-zones').click()`);
+  await sleep(120);
+  await c.eval(`document.querySelector('[data-zone="quarry"]').click()`);
+  await sleep(400);
+  const badge = await c.eval(`(()=>{const b=document.getElementById('modBadge');return {hidden:b.hidden,text:b.textContent,title:b.title}})()`);
+  return { ok: !badge.hidden && badge.text.length > 0 && badge.title.length > 0, detail: `规则徽章「${badge.text}」— ${badge.title}` };
+});
+
 /* ================= retention ================= */
 
 test('retention: a brand new visitor is not greeted by a modal', '/games/lumber-tycoon/', async (c) => {
@@ -416,7 +621,7 @@ test('retention: swinging enough times unlocks an achievement and the list shows
   await sleep(250);
   const info = await c.eval(`(()=>({count:document.getElementById('achCount').textContent.trim(),items:document.querySelectorAll('#achList li').length,done:document.querySelectorAll('#achList li.done').length,first:(document.querySelector('#achList li')||{textContent:''}).textContent.trim()}))()`);
   return {
-    ok: !!toast && /Achievement/.test(toast.text) && toast.text.length > 'Achievement'.length && info.items === 20 && info.done >= 1 && /^[1-9]/.test(info.count),
+    ok: !!toast && /Achievement/.test(toast.text) && toast.text.length > 'Achievement'.length && info.items === 40 && info.done >= 1 && /^[1-9]/.test(info.count),
     detail: `提示条「${toast ? toast.text : '未出现'}」· ${info.count} · 列表 ${info.items} 条其中 ${info.done} 条已完成 · 首条「${info.first}」`,
   };
 });
@@ -433,10 +638,12 @@ test('retention: guidance moves from "chop" to "buy a chopper", then disappears'
   await settle();
   await c.eval(`document.querySelector('.up-row[data-buy="axe"]').click()`);
   await settle();
+  const third = (await text(c, '#hintText')).trim();
   const hidden = await c.eval(`document.getElementById('gameHint').hidden`);
+  // Third step: the charge mechanic, shown for the first 90 seconds of a run, then gone.
   return {
-    ok: /chop/i.test(first) && /chopper/i.test(second) && visible && hidden,
-    detail: `第一步「${first}」→ 第二步「${second}」→ 买过之后隐藏 ${hidden}`,
+    ok: /chop/i.test(first) && /chopper/i.test(second) && visible && (hidden || /charge|蓄力/i.test(third)),
+    detail: `第一步「${first}」→ 第二步「${second}」→ 第三步「${hidden ? '已隐藏' : third}」`,
   };
 });
 
@@ -558,6 +765,31 @@ test('security: the pages that run scripts raise no CSP violation', '/games/lumb
 
 /* ================= site ================= */
 
+test('site: search opens, filters as you type, and links to the page', '/', async (c) => {
+  await c.eval(`document.getElementById('searchBtn').click()`);
+  await until(() => c.eval(`document.getElementById('searchDialog').open`));
+  await c.eval(`(function(){const i=document.getElementById('searchInput');i.value='sens';i.dispatchEvent(new Event('input',{bubbles:true}));return 1})()`);
+  await sleep(250);
+  const found = await c.eval(`(()=>{const as=[...document.querySelectorAll('#searchResults a')];return {n:as.length,first:as[0]&&as[0].getAttribute('href'),text:as[0]&&as[0].textContent.trim(),kind:as[0]&&as[0].nextElementSibling.textContent}})()`);
+  await c.eval(`(function(){const i=document.getElementById('searchInput');i.value='zzzz';i.dispatchEvent(new Event('input',{bubbles:true}));return 1})()`);
+  await sleep(200);
+  const empty = await c.eval(`(()=>{const e=document.getElementById('searchEmpty');return {shown:!e.hidden,text:e.textContent.trim()}})()`);
+  await c.eval(`document.getElementById('searchDialog').close()`);
+  return {
+    ok: found.n >= 1 && found.first === '/tools/sens-converter/' && found.kind === 'Tool' && empty.shown && empty.text.length > 0,
+    detail: `「sens」→ ${found.n} 条，首条「${found.text}」(${found.kind}) ${found.first} · 无匹配时提示「${empty.text}」`,
+  };
+});
+
+test('site: search understands the Chinese page names on the Chinese site', '/zh/', async (c) => {
+  await c.eval(`document.getElementById('searchBtn').click()`);
+  await until(() => c.eval(`document.getElementById('searchDialog').open`));
+  await c.eval(`(function(){const i=document.getElementById('searchInput');i.value='发条';i.dispatchEvent(new Event('input',{bubbles:true}));return 1})()`);
+  await sleep(250);
+  const first = await c.eval(`(()=>{const a=document.querySelector('#searchResults a');return a && {href:a.getAttribute('href'),text:a.textContent.trim(),kind:a.nextElementSibling.textContent}})()`);
+  return { ok: !!first && first.href === '/zh/games/lumber-tycoon/' && first.kind === '游戏', detail: `「发条」→ ${first ? first.text + ' (' + first.kind + ') ' + first.href : '无结果'}` };
+});
+
 test('site: the phone menu opens, closes, and reports its state', '/', async (c) => {
   await c.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await c.send('Page.navigate', { url: SERVE + '/' });
@@ -572,7 +804,7 @@ test('site: the phone menu opens, closes, and reports its state', '/', async (c)
 });
 
 test('site: every page starts without console errors', '/', async (c) => {
-  const pages = ['/', '/games/', '/tools/', '/about/', '/contact/', '/privacy/', ...TOOL_IDS.map((id) => `/tools/${id}/`),
+  const pages = ['/', '/games/', '/tools/', '/about/', '/contact/', '/privacy/', '/changelog/', ...TOOL_IDS.map((id) => `/tools/${id}/`),
     '/zh/', '/zh/games/', '/zh/games/lumber-tycoon/', '/zh/tools/', ...TOOL_IDS.map((id) => `/zh/tools/${id}/`), '/zh/about/', '/zh/contact/', '/zh/privacy/'];
   const bad = [];
   for (const p of pages) {

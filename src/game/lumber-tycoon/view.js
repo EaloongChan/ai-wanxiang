@@ -28,6 +28,8 @@ export function createStage(canvas) {
   let falling = null;          // { def, t, dir }
   let stumpDef = null;         // the tree that last stood here; gives the stump its colours
   let shake = 0;
+  let charge = 0;              // 0..1 while a swing is being held
+  let shock = null;            // { t } expanding ring when a burst lands
   let dirty = true;
   let time = 0;
 
@@ -275,9 +277,26 @@ export function createStage(canvas) {
 
   /* ---------- frame ---------- */
 
+  /** Hold progress 0..1: drawn as a ring that closes around the trunk. */
+  function setCharge(value) {
+    const next = Math.max(0, Math.min(1, value || 0));
+    if (next !== charge) { charge = next; dirty = true; }
+  }
+
+  /** One expanding ring: the visual for a burst, which is otherwise just a number. */
+  function shockwave() {
+    shock = { t: 0 };
+    dirty = true;
+  }
+
   function tick(dt) {
     time += dt;
     let live = false;
+    if (shock) {
+      shock.t += dt * 2.1;
+      if (shock.t >= 1) shock = null;
+      live = true;
+    }
 
     if (tree) {
       if (tree.grow < 1) { tree.grow = Math.min(1, tree.grow + dt / 0.22); live = true; }
@@ -364,6 +383,34 @@ export function createStage(canvas) {
       drawStump(stumpDef, 1);
     }
 
+    // Charging ring: fills clockwise from the trunk, so the player can see the payoff coming.
+    if (charge > 0.02) {
+      const r = treeHeight() * 0.34;
+      ctx.save();
+      ctx.translate(w / 2, groundY - 4);
+      ctx.beginPath();
+      ctx.arc(0, 0, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * charge);
+      ctx.strokeStyle = charge >= 0.999 ? '#ffc855' : 'rgba(255,176,32,.75)';
+      ctx.lineWidth = charge >= 0.999 ? 6 : 4;
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = reduced ? 0.9 : 0.9;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Burst ring: one quick shockwave, the only place a screen-wide effect is used.
+    if (shock) {
+      const k = shock.t;
+      ctx.save();
+      ctx.translate(w / 2, groundY - 6);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, treeHeight() * (0.25 + k * 1.15), treeHeight() * (0.1 + k * 0.45), 0, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(63,214,197,${(1 - k) * 0.85})`;
+      ctx.lineWidth = 3 + (1 - k) * 3;
+      ctx.stroke();
+      ctx.restore();
+    }
+
     for (const p of particles) {
       if (!p.on) continue;
       ctx.globalAlpha = Math.max(0, p.life / p.max);
@@ -398,7 +445,7 @@ export function createStage(canvas) {
   }
 
   resize();
-  return { resize, setTree, hit, fell, burst, floatText, tick, render, canopy, ground: () => groundY, size: () => ({ w, h }) };
+  return { resize, setTree, hit, fell, burst, floatText, setCharge, shockwave, tick, render, canopy, ground: () => groundY, size: () => ({ w, h }) };
 }
 
 function hex(color, alpha) {

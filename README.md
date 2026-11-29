@@ -45,6 +45,8 @@ public/               字体、图标、封面、分享图（og/）
 | `npm run preview` | 构建并启动本地预览 <http://127.0.0.1:4173> |
 | `npm run verify` | 上线前的全量校验：数据 → 单元测试 → 构建 → 内链 → 孤儿页 → 体积 |
 | `npm run verify:browser` | 浏览器检查：交互测试 → 页面审计 → 无障碍（需先启动预览） |
+| `npm run coverage` | 单元测试 + 覆盖率门槛（行 80% / 分支 78%），CI 会跑 |
+| `npm run visual` | 视觉回归：3 个关键页 × 2 种视口与 `test/visual/` 基线比对；`visual:update` 重建基线。基线是**平台相关**的（字体栅格化不同），所以只在本地跑，不进 CI |
 | `npm run sim` | 重放节奏，看第一个升级、各区解锁、传承分别在第几分钟 |
 | `npm run seo` / `npm run i18n` | 页面级 SEO 断言 / 中英互指与残留英文检查 |
 | `npm run portal:kit` | 生成门户提交材料：描述、标签、两种尺寸截图（输出到 `build/portal-kit/`） |

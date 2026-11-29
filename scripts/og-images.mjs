@@ -7,7 +7,7 @@
  *
  * Why: every page used to share the same picture, so a link to a game looked like a link
  * to a privacy policy. layout.mjs picks the image up automatically when it is named
- * after the page path (/games/lumber-tycoon/ → public/og/games-lumber-tycoon.png).
+ * after the page path (/games/lumber-tycoon/ → public/og/games-lumber-tycoon.jpg).
  *
  * Output goes to public/og/ and is committed with the site. The build must run on a
  * machine with no browser, so rendering is a separate step: build → og → commit.
@@ -138,12 +138,16 @@ export async function shoot(jobs) {
     try { await c.send('Runtime.evaluate', { expression: 'document.fonts.ready.then(()=>1)', awaitPromise: true, returnByValue: true }); }
     catch { await sleep(900); }
     await sleep(120);
-    const cap = await c.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+    // Share cards are JPEG at 82 (about a third of the PNG size, which matters when a chat
+    // client fetches one per shared link). Icons must stay PNG: the ICO wraps PNG bytes.
+    const cap = await c.send('Page.captureScreenshot', j.format === 'png'
+      ? { format: 'png', captureBeyondViewport: false }
+      : { format: 'jpeg', quality: 82, captureBeyondViewport: false });
     const buf = Buffer.from(cap.data, 'base64');
-    if (!j.out) { j.png = buf; continue; }        // caller takes the bytes
+    if (!j.out) { j.bytes = buf; continue; }        // caller takes the bytes
     fs.mkdirSync(path.dirname(j.out), { recursive: true });
     fs.writeFileSync(j.out, buf);
-    j.png = buf;
+    j.bytes = buf;
     process.stdout.write(`\r  (${i + 1}/${jobs.length}) ${path.basename(j.out).padEnd(40)} ${(buf.length / 1024).toFixed(0)} KB   `);
   }
   c.close();
@@ -163,18 +167,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const k = KICKER[lang];
     const brand = lang === 'zh' && site.brand.zh ? site.brand.zh.tagline : site.brand.tagline;
     // Index pages need their own images: the templates point og:image at these three.
-    jobs.push({ out: path.join(OUTDIR, `${prefix}home.png`), html: page({ kicker: k.brand, title: site.brand.name, sub: brand, foot: k.games }) });
-    jobs.push({ out: path.join(OUTDIR, `${prefix}games.png`), html: page({ kicker: lang === 'zh' ? '游戏 · 浏览器里免费玩' : 'Games · Free in your browser', title: lang === 'zh' ? '免费网页游戏' : 'Free browser games', sub: lang === 'zh' ? '点开就能玩，进度存在你自己的设备上。' : 'One click to play. Progress stays on your device.', foot: k.games }) });
-    jobs.push({ out: path.join(OUTDIR, `${prefix}tools.png`), html: page({ kicker: lang === 'zh' ? '玩家工具 · 免费，不用注册' : 'Gamer tools · Free, no sign-up', title: lang === 'zh' ? '玩家工具' : 'Gamer tools', sub: lang === 'zh' ? '每个工具只做一件小事，全部在浏览器里完成。' : 'One small job each, done in your browser.', foot: k.tools }) });
+    jobs.push({ out: path.join(OUTDIR, `${prefix}home.jpg`), html: page({ kicker: k.brand, title: site.brand.name, sub: brand, foot: k.games }) });
+    jobs.push({ out: path.join(OUTDIR, `${prefix}games.jpg`), html: page({ kicker: lang === 'zh' ? '游戏 · 浏览器里免费玩' : 'Games · Free in your browser', title: lang === 'zh' ? '免费网页游戏' : 'Free browser games', sub: lang === 'zh' ? '点开就能玩，进度存在你自己的设备上。' : 'One click to play. Progress stays on your device.', foot: k.games }) });
+    jobs.push({ out: path.join(OUTDIR, `${prefix}tools.jpg`), html: page({ kicker: lang === 'zh' ? '玩家工具 · 免费，不用注册' : 'Gamer tools · Free, no sign-up', title: lang === 'zh' ? '玩家工具' : 'Gamer tools', sub: lang === 'zh' ? '每个工具只做一件小事，全部在浏览器里完成。' : 'One small job each, done in your browser.', foot: k.tools }) });
     for (const g of read('games.json')) {
-      jobs.push({ out: path.join(OUTDIR, `${prefix}${slugOf(g.path)}.png`), html: page({ kicker: k.game, title: (lang === 'zh' && g.zh && g.zh.name) || g.name, sub: (lang === 'zh' && g.zh && g.zh.tagline) || g.tagline, foot: k.games }) });
+      jobs.push({ out: path.join(OUTDIR, `${prefix}${slugOf(g.path)}.jpg`), html: page({ kicker: k.game, title: (lang === 'zh' && g.zh && g.zh.name) || g.name, sub: (lang === 'zh' && g.zh && g.zh.tagline) || g.tagline, foot: k.games }) });
     }
     for (const t of read('tools.json')) {
-      jobs.push({ out: path.join(OUTDIR, `${prefix}${slugOf(t.path)}.png`), html: page({ kicker: k.tool, title: (lang === 'zh' && t.zh && t.zh.name) || t.name, sub: (lang === 'zh' && t.zh && t.zh.summary) || t.summary, foot: k.tools }) });
+      jobs.push({ out: path.join(OUTDIR, `${prefix}${slugOf(t.path)}.jpg`), html: page({ kicker: k.tool, title: (lang === 'zh' && t.zh && t.zh.name) || t.name, sub: (lang === 'zh' && t.zh && t.zh.summary) || t.summary, foot: k.tools }) });
     }
     for (const [slug, d] of Object.entries(read('pages.json'))) {
       if (slug.startsWith('$')) continue;
-      jobs.push({ out: path.join(OUTDIR, `${prefix}${slug}.png`), html: page({ kicker: k.brand, title: (lang === 'zh' && d.zh && d.zh.title) || d.title, sub: (lang === 'zh' && d.zh && d.zh.lead) || d.lead, foot: (lang === 'zh' && site.brand.zh && site.brand.zh.tagline) || site.brand.tagline }) });
+      jobs.push({ out: path.join(OUTDIR, `${prefix}${slug}.jpg`), html: page({ kicker: k.brand, title: (lang === 'zh' && d.zh && d.zh.title) || d.title, sub: (lang === 'zh' && d.zh && d.zh.lead) || d.lead, foot: (lang === 'zh' && site.brand.zh && site.brand.zh.tagline) || site.brand.tagline }) });
     }
   }
   const todo = (LIMIT ? jobs.slice(0, LIMIT) : jobs).filter((j) => FORCE || !fs.existsSync(j.out));

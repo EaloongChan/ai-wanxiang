@@ -38,6 +38,7 @@ const PAGES = [
   // keep in step with data/tools.json so a new tool is audited from day one
   '/tools/sens-converter/', '/tools/fov-calculator/', '/tools/steam-id-converter/', '/tools/discord-timestamp/', '/tools/prompt-template-builder/',
   // Chinese tree: one of each page type, which is enough to catch layout problems
+  '/changelog/', '/zh/changelog/',
   '/zh/', '/zh/games/', '/zh/games/lumber-tycoon/', '/zh/tools/', '/zh/tools/sens-converter/', '/zh/tools/prompt-template-builder/', '/zh/about/', '/zh/privacy/',
 ];
 

@@ -45,7 +45,7 @@ export function layout(o) {
   const url = loc(path, lang);
   const canonical = base ? base + url : url;
   const a = site.asset || { css: 'main.css', print: 'print.css', js: 'app.js' };
-  const og = ogImage ? (/^https?:/.test(ogImage) ? ogImage : base + ogImage) : (base ? `${base}/og.png` : '/og.png');
+  const og = ogImage ? (/^https?:/.test(ogImage) ? ogImage : base + ogImage) : (base ? `${base}/og.jpg` : '/og.jpg');
   const nav = site.nav || [];
 
   const navHtml = nav
@@ -67,6 +67,7 @@ export function layout(o) {
     <a class="logo" href="${esc(loc('/', lang))}" aria-label="${esc(T(lang, 'logo.aria', { brand }))}"><span class="logo-mark" aria-hidden="true">${esc(site.brand.logoText)}</span><span class="logo-text">${esc(brand)}</span></a>
     <nav class="nav" id="nav" aria-label="${esc(T(lang, 'nav.main'))}">${navHtml}</nav>
     <div class="header-tools">
+      <button class="icon-btn search-btn" id="searchBtn" type="button" aria-label="${esc(T(lang, 'search.open'))}" aria-haspopup="dialog">${icon('search', 18)}</button>
       ${langSwitch}
       <button class="icon-btn menu-btn" id="menuBtn" aria-label="${esc(T(lang, 'menu.open'))}" aria-expanded="false" aria-controls="nav" data-open-label="${esc(T(lang, 'menu.open'))}" data-close-label="${esc(T(lang, 'menu.close'))}">${icon('menu', 20)}</button>
     </div>
@@ -129,6 +130,7 @@ ${alternates}
 <meta name="twitter:title" content="${esc(fullTitle)}">
 <meta name="twitter:description" content="${esc(desc)}">
 <meta name="twitter:image" content="${esc(og)}">
+<link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -149,6 +151,18 @@ ${header}
 ${body}
 </main>
 ${footer}
+<dialog class="search-dialog" id="searchDialog" aria-labelledby="searchTitle"
+  data-label-game="${esc(T(lang, 'search.game'))}" data-label-tool="${esc(T(lang, 'search.tool'))}" data-label-page="${esc(T(lang, 'search.page'))}">
+  <div class="search-box">
+    <h2 class="visually-hidden" id="searchTitle">${esc(T(lang, 'search.title'))}</h2>
+    <input class="search-input" id="searchInput" type="search" autocomplete="off" spellcheck="false"
+      placeholder="${esc(T(lang, 'search.placeholder'))}" aria-label="${esc(T(lang, 'search.placeholder'))}"
+      aria-controls="searchResults" data-index="/assets/${esc(a.search || '')}">
+    <ul class="search-results" id="searchResults"></ul>
+    <p class="hint" id="searchEmpty" hidden>${esc(T(lang, 'search.empty'))}</p>
+    <p class="search-hint">${esc(T(lang, 'search.hint'))}</p>
+  </div>
+</dialog>
 ${beaconTag(site, lang, path)}
 <script src="/assets/${esc(a.js)}" defer></script>
 ${scripts}

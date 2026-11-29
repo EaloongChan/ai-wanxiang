@@ -10,9 +10,12 @@
  */
 import { createStage } from './view.js';
 import {
-  advance, applyAction, claimDaily, collectOffline, comboMult, configIndex, createState, dailyStatus, derived, deserialize,
-  formatNumber, formatSeconds, incomePerSecond, nextGoal, offlineGain, prestigeGain, serialize, upgradeState,
+  advance, applyAction, branchOptions, claimDaily, collectOffline, comboMult, configIndex, createState, dailyStatus,
+  derived, deserialize, formatNumber, formatSeconds, incomePerSecond, nextGoal, offlineGain, prestigeGain, serialize,
+  upgradeState,
 } from './logic.js';
+import { gameCardData, saveGameCard } from './share-card.js';
+import { clearSave, downloadSave, readFile, readSave, storageMode, writeSave } from './storage.js';
 
 const el = (id) => document.getElementById(id);
 const ico = (name, size = 16) => `<svg class="ic" width="${size}" height="${size}" aria-hidden="true" focusable="false"><use href="#i-${name}"/></svg>`;
@@ -39,8 +42,11 @@ const trackOnce = (name, props) => { if (trackedOnce[name]) return; trackedOnce[
 
 function createPlatform() {
   return {
-    save(key, value) { try { localStorage.setItem(key, value); return true; } catch { return false; } },
-    load(key) { try { return localStorage.getItem(key); } catch { return null; } },
+    // Storage can be unavailable (private mode, quota, webview). storage.js falls back to
+    // memory and tells the interface, which is better than a save that silently vanishes.
+    save: writeSave,
+    load: readSave,
+    clear: clearSave,
     gameplayStart() {},
     gameplayStop() {},
   };
@@ -53,6 +59,12 @@ function createSound() {
   let muted = false;
   try { muted = localStorage.getItem(MUTE_KEY()) === '1'; } catch { /* storage unavailable: sound stays on */ }
   let lastChop = 0;
+  let volume = 0.7;
+  try {
+    const stored = Number(localStorage.getItem(`${SAVE_KEY}.volume`));
+    if (Number.isFinite(stored) && stored >= 0 && stored <= 1) volume = stored;
+  } catch { /* default volume */ }
+  let masterNode = null;
 
   function ctx() {
     if (!ac) {
@@ -62,6 +74,18 @@ function createSound() {
     }
     if (ac.state === 'suspended') ac.resume().catch(() => {});
     return ac;
+  }
+
+  /** One gain stage for everything, so the volume slider means what it says. */
+  function master() {
+    const c = ctx();
+    if (!c) return null;
+    if (!masterNode) {
+      masterNode = c.createGain();
+      masterNode.gain.value = volume;
+      masterNode.connect(c.destination);
+    }
+    return masterNode;
   }
 
   function tone(freq, endFreq, dur, type, peak, delay = 0) {
@@ -76,7 +100,9 @@ function createSound() {
     gain.gain.setValueAtTime(0.0001, t);
     gain.gain.exponentialRampToValueAtTime(peak, t + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    osc.connect(gain).connect(c.destination);
+    const out = master();
+    if (!out) return;
+    osc.connect(gain).connect(out);
     osc.start(t);
     osc.stop(t + dur + 0.02);
   }
@@ -95,13 +121,21 @@ function createSound() {
     filter.frequency.value = cutoff;
     const gain = c.createGain();
     gain.gain.value = peak;
-    src.connect(filter).connect(gain).connect(c.destination);
+    const out = master();
+    if (!out) return;
+    src.connect(filter).connect(gain).connect(out);
     src.start();
   }
 
   return {
     unlock() { ctx(); },
     get muted() { return muted; },
+    get volume() { return volume; },
+    setVolume(value) {
+      volume = Math.max(0, Math.min(1, Number(value) || 0));
+      if (masterNode) masterNode.gain.value = volume;
+      try { localStorage.setItem(`${SAVE_KEY}.volume`, String(volume)); } catch { /* preference will not persist */ }
+    },
     toggle() {
       muted = !muted;
       try { localStorage.setItem(MUTE_KEY(), muted ? '1' : '0'); } catch { /* preference just will not persist */ }
@@ -199,14 +233,20 @@ function startGame(root) {
 
   /* ----- achievements, daily box, guidance ----- */
 
+  /** One toast for every "this just happened" moment: achievements, branch picks, unlocks. */
+  function showToast(label, text) {
+    el('achToast').querySelector('b').textContent = label;
+    setText(el('achToastName'), text);
+    const toast = el('achToast');
+    toast.hidden = false;
+    clearTimeout(showToast.timer);
+    showToast.timer = setTimeout(() => { toast.hidden = true; }, 3200);
+  }
+
   function showAchievement(id) {
     const def = (CONFIG.achievements || []).find((a) => a.id === id);
     if (!def) return;
-    setText(el('achToastName'), pickN(def, 'name'));
-    const toast = el('achToast');
-    toast.hidden = false;
-    clearTimeout(showAchievement.timer);
-    showAchievement.timer = setTimeout(() => { toast.hidden = true; }, 3200);
+    showToast(T_('gr.achievement'), pickN(def, 'name'));
     sound.buy();
     beacon('achievement', { id });
   }
@@ -249,6 +289,10 @@ function startGame(root) {
     } else if (Object.keys(state.up).length === 0) {
       hint.hidden = false;
       setText(el('hintText'), T_('gr.hintUpgrade'));
+    } else if (state.playTime < 90) {
+      // Third and last step: the charge mechanic, shown once per run and only while useful.
+      hint.hidden = false;
+      setText(el('hintText'), T_('gr.chargeHint'));
     } else {
       hint.hidden = true;
     }
@@ -291,13 +335,13 @@ function startGame(root) {
     handleAchievements(events);
   }
 
-  function swing(x, y) {
+  function swing(x, y, power = 1) {
     sound.unlock();
     // The first swing is the only honest signal that someone started playing rather than
     // reading the page; track it before the game can reject the input.
     trackOnce('game_start', { zone: state.zone, felled: state.felled });
     const before = state.tree ? idx.tree.get(state.tree.type) : null;
-    const events = applyAction(state, 'chop', CONFIG);
+    const events = applyAction(state, { t: 'chop', power }, CONFIG);
     if (!events.length) return;                       // the stump: nothing to hit
     let sum = 0;
     let crit = false;
@@ -347,6 +391,22 @@ function startGame(root) {
       setText(el('treeTier'), '');
     }
 
+    // Burst readiness lives in its own badge: it must not push the onboarding hint aside.
+    const burst = CONFIG.skills && CONFIG.skills.burst;
+    el('burstBadge').hidden = !(burst && state.combo >= burst.minCombo);
+
+    // District rule: the badge explains why this wood behaves differently from the last one.
+    const mod = (CONFIG.modifiers || []).find((m) => m.id === state.modifier);
+    const badge = el('modBadge');
+    if (mod && mod.id !== 'plain') {
+      badge.hidden = false;
+      setText(badge, pickN(mod, 'name'));
+      badge.title = pickN(mod, 'desc');
+      badge.setAttribute('aria-label', `${T_('gr.modifier')}: ${pickN(mod, 'name')} — ${pickN(mod, 'desc')}`);
+    } else {
+      badge.hidden = true;
+    }
+
     // The HUD always answers "what now?": the next district, or the rewind once every
     // district is open. This is the difference between a session that ends and one that
     // continues for another ten minutes.
@@ -377,6 +437,7 @@ function startGame(root) {
   }
 
   function paintPanels() {
+    paintBranches();
     const gearWorld = state.zones.length > 1;
     const row = (u) => {
       const s = upgradeState(state, u.id, CONFIG);
@@ -401,7 +462,10 @@ function startGame(root) {
       const cost = owned ? (state.zone === z.id ? T_('gr.choppingHere') : T_('gr.goBack')) : `${formatNumber(z.unlockCost)} ${T_('gr.sparkwood')}`;
       const off = owned ? '' : ' aria-disabled="true"';
       return `<button class="zone-row ${cls}" type="button" data-zone="${z.id}"${off}><span class="z-name">${pickN(z, 'name')}</span><span class="z-cost">${cost}</span><span class="z-blurb">${pickN(z, 'blurb')}</span></button>`;
-    }).join('');
+    }).join('') + (state.unlocked.includes('reroll')
+      // Reroll is a prestige unlock: it exists so a bad rule can be answered, once per district.
+      ? `<button class="row-btn" type="button" id="rerollBtn"${state.rerollUsed ? ' aria-disabled="true"' : ''}>${ico('refresh', 14)} ${T_(state.rerollUsed ? 'gr.rerollUsed' : 'gr.reroll')}</button>`
+      : '');
 
     const open = state.zones.includes(CONFIG.prestige.requiresZone);
     const bonus = `${Math.round(CONFIG.prestige.bonusPerPoint * 100)}%`;
@@ -415,10 +479,31 @@ function startGame(root) {
       : `<div class="rewind-panel"><p class="g-note">${T_('gr.rewindLocked', { zone: pickN(idx.zone.get(CONFIG.prestige.requiresZone), 'name') })}</p></div>`;
   }
 
+  /* Specialisations: two of three per run, gated by levels bought in that line. The choice is
+     the point, so the cards stay visible after the cap and explain why they are locked. */
+  function paintBranches() {
+    const box = el('branchBox');
+    if (!box) return;
+    const options = branchOptions(state, CONFIG);
+    const max = CONFIG.maxBranches || 2;
+    const full = state.branches.length >= max;
+    box.innerHTML = `<p class="branch-title">${T_('gr.branchTitle')} <em>${state.branches.length}/${max}</em></p>`
+      + options.map((o) => {
+        const def = CONFIG.branches.find((b) => b.id === o.id);
+        const status = o.picked ? T_('gr.branchPicked')
+          : full ? T_('gr.branchFull')
+            : o.levels < o.gate ? T_('gr.branchNeed', { n: o.gate })
+              : T_('gr.branchPick');
+        return `<button class="branch-card${o.picked ? ' picked' : ''}" type="button" data-branch="${o.id}"${o.available ? '' : ' aria-disabled="true"'}>`
+          + `<b>${pickN(def, 'name')}</b><span>${pickN(def, 'desc')}</span><em>${status}</em></button>`;
+      }).join('');
+  }
+
   const nextCost = () => { const z = CONFIG.zones[state.zones.length]; return z ? z.unlockCost : Infinity; };
   function panelsSignature() {
     return CONFIG.upgrades.map((u) => { const s = upgradeState(state, u.id, CONFIG); return `${s.level}${s.affordable ? 'a' : s.maxed ? 'm' : ''}`; }).join(',')
-      + `|${state.zones.length}|${state.zone}|${state.prestiges}|${state.timber >= nextCost() ? 'z' : ''}`;
+      + `|${state.zones.length}|${state.zone}|${state.prestiges}|${state.timber >= nextCost() ? 'z' : ''}`
+      + `|${state.branches.join('+')}|${state.modifier}`;
   }
 
   let panelsSeen = '';
@@ -435,21 +520,77 @@ function startGame(root) {
     const r = canvas.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
+  /* Holding the pointer charges the swing: the ring closes over 1.2 s and the release deals
+     up to 2.4x. A quick tap still swings at 1x, so nothing about the old feel is lost. */
+  const chargeCfg = (CONFIG.skills && CONFIG.skills.charge) || { maxHoldMs: 1200, maxMult: 1 };
+  let holdStart = 0;
+  let holdPoint = { x: 0, y: 0 };
+  let holdRaf = 0;
+  let holding = false;
+
+  function beginCharge(p) {
+    holding = true;
+    holdStart = performance.now();
+    holdPoint = p;
+    cancelAnimationFrame(holdRaf);
+    const tick = () => {
+      if (!holding) return;
+      const ratio = Math.min(1, (performance.now() - holdStart) / chargeCfg.maxHoldMs);
+      stage.setCharge(ratio);
+      if (ratio < 1) holdRaf = requestAnimationFrame(tick);
+    };
+    holdRaf = requestAnimationFrame(tick);
+  }
+
+  function endCharge(fire) {
+    if (!holding) return;
+    holding = false;
+    cancelAnimationFrame(holdRaf);
+    const held = performance.now() - holdStart;
+    stage.setCharge(0);
+    if (!fire) return;
+    const ratio = Math.min(1, held / chargeCfg.maxHoldMs);
+    const power = 1 + (chargeCfg.maxMult - 1) * ratio;
+    closeDrawer();
+    swing(holdPoint.x, holdPoint.y, power);
+  }
+
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button !== undefined && e.button !== 0) return;
     e.preventDefault();
-    closeDrawer();
-    const p = local(e);
-    swing(p.x, p.y);
+    beginCharge(local(e));
   });
+  // Release can happen outside the canvas: listen on the window so a drag never strands a
+  // charge ring on screen.
+  window.addEventListener('pointerup', () => endCharge(true));
+  window.addEventListener('pointercancel', () => endCharge(false));
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('keydown', (e) => {
     if (e.key !== ' ' && e.key !== 'Enter') return;
     e.preventDefault();
-    if (e.repeat) return;                 //holding a key is not a skill; each swing is one press
+    if (e.repeat) return;                 // holding a key is not a skill; each swing is one press
     const c = stage.canopy();
+    if (e.key === ' ' && (CONFIG.skills && CONFIG.skills.burst) && state.combo >= CONFIG.skills.burst.minCombo) {
+      burst(c.x, c.y);
+      return;
+    }
     swing(c.x + (Math.random() - 0.5) * 40, c.y);
   });
+
+  /** Combo is spent for one big hit: the decision is when to cash it in, not whether to click. */
+  function burst(x, y) {
+    const before = state.bestCombo;
+    const events = applyAction(state, { t: 'burst' }, CONFIG);
+    if (!events.length) return;
+    sound.rewind();
+    stage.shockwave();
+    let sum = 0;
+    for (const e of events) if (e.k === 'hit') sum += e.amount;
+    if (sum > 0) stage.floatText(x, y - 10, `+${formatNumber(sum)}`, '#3fd6c5', 34);
+    beacon('burst', { combo: before });
+    save();
+    handleAchievements(events);
+  }
 
   /* ----- drawer and tabs ----- */
   const drawer = el('drawer');
@@ -488,6 +629,20 @@ function startGame(root) {
   }
 
   drawer.addEventListener('click', async (e) => {
+    const branchPick = e.target.closest('[data-branch]');
+    if (branchPick) {
+      const events = applyAction(state, { t: 'branch', id: branchPick.dataset.branch }, CONFIG);
+      if (events.length) {
+        sound.buy();
+        const def = CONFIG.branches.find((b) => b.id === branchPick.dataset.branch);
+        showToast(T_('gr.branchTitle'), pickN(def, 'name'));
+        beacon('branch', { id: branchPick.dataset.branch });
+        save();
+        handleAchievements(events);
+      } else sound.denied();
+      return;
+    }
+
     const buy = e.target.closest('[data-buy]');
     if (buy) {
       const events = applyAction(state, { t: 'buy', id: buy.dataset.buy }, CONFIG);
@@ -513,6 +668,18 @@ function startGame(root) {
       } else sound.denied();
       return;
     }
+    if (e.target.closest('#rerollBtn')) {
+      const events = applyAction(state, { t: 'reroll' }, CONFIG);
+      if (events.length) {
+        sound.zone();
+        const mod = (CONFIG.modifiers || []).find((m) => m.id === state.modifier);
+        showToast(T_('gr.modifier'), pickN(mod, 'name'));
+        beacon('reroll', { id: state.modifier });
+        save();
+      } else sound.denied();
+      return;
+    }
+
     if (e.target.closest('#rewindBtn')) {
       const gain = prestigeGain(state, CONFIG);
       const ok = await ask(T_('gr.rewindTitle'), T_('gr.rewindText', { n: formatNumber(gain) }), T_('gr.rewindYes', { n: formatNumber(gain) }));
@@ -525,6 +692,11 @@ function startGame(root) {
         sound.rewind();
         trackOnce('first_rewind', { at: Math.round(state.playTime), total: Math.round(state.lifetime) });
         beacon('rewind', { run: state.prestiges, minutes: Math.round(state.playTime / 60) });
+        // A prestige that unlocks a mechanic must say so, otherwise it reads as a plain reset.
+        const fresh = (events.find((ev) => ev.k === 'prestige') || {}).unlocked || [];
+        const unlock = fresh.length && (CONFIG.prestigeUnlocks || []).find((u) => u.id === fresh[0]);
+        if (unlock) showToast(T_('gr.unlock'), pickN(unlock, 'name'));
+        else if (fresh.length) showToast(T_('gr.unlock'), String(fresh.length));
         handleAchievements(events);
         save();
       }
@@ -535,6 +707,57 @@ function startGame(root) {
   const soundBtn = el('soundBtn');
   const paintSound = () => setText(el('soundLabel'), T_(sound.muted ? 'gr.soundOff' : 'gr.soundOn'));
   soundBtn.addEventListener('click', () => { sound.toggle(); paintSound(); });
+
+  const volRange = el('volRange');
+  volRange.value = String(Math.round(sound.volume * 100));
+  volRange.addEventListener('input', () => sound.setVolume(Number(volRange.value) / 100));
+
+  /* Assist mode: one tap starts a steady swing loop. It is an accessibility option, not a
+     replacement for the charge mechanic, so it always swings at base power. */
+  const ASSIST_KEY = `${SAVE_KEY}.assist`;
+  let assistOn = false;
+  try { assistOn = localStorage.getItem(ASSIST_KEY) === '1'; } catch { /* default off */ }
+  const paintAssist = () => setText(el('assistLabel'), T_(assistOn ? 'gr.assistOn' : 'gr.assistOff'));
+  el('assistBtn').addEventListener('click', () => {
+    assistOn = !assistOn;
+    try { localStorage.setItem(ASSIST_KEY, assistOn ? '1' : '0'); } catch { /* preference will not persist */ }
+    paintAssist();
+  });
+  paintAssist();
+  setInterval(() => {
+    if (!assistOn || document.hidden || !state || !state.tree) return;
+    const c = stage.canopy();
+    swing(c.x, c.y);
+  }, 260);
+
+  el('shareStats').addEventListener('click', async () => {
+    const rows = [
+      [T_('gr.statBest'), formatNumber(state.bestCombo)],
+      [T_('gr.statFelled'), formatNumber(state.felled)],
+      [T_('gr.statZone'), `${state.zones.length} / ${CONFIG.zones.length}`],
+      [T_('gr.statGears'), formatNumber(state.gears)],
+      [T_('gr.statUnlocked'), `${state.unlocked.length} / ${(CONFIG.prestigeUnlocks || []).length}`],
+    ];
+    // The game's own name is content (data/games.json), not part of the bundled config, so
+    // the footer carries the fixed brand line instead of a lookup that would be undefined.
+    const ok = await saveGameCard(gameCardData({ lang: LANG, rows, footer: 'Clockwork Grove · ealoongchan.top' }), 'clockwork-grove.png');
+    showToast(T_('gr.shareCard'), T_(ok ? 'gr.shareSaved' : 'gr.shareFailed'));
+    beacon('share_card', { ok: ok ? 1 : 0 });
+  });
+
+  function renderStats() {
+    const rows = [
+      ['gr.statZone', `${state.zones.length} / ${CONFIG.zones.length}`],
+      ['gr.statBest', formatNumber(state.bestCombo)],
+      ['gr.statFastest', state.stats.fastestZone ? formatSeconds(state.stats.fastestZone) : '—'],
+      ['gr.statClicks', formatNumber(state.clicks)],
+      ['gr.statFelled', formatNumber(state.felled)],
+      ['gr.statGears', formatNumber(state.gears)],
+      ['gr.statUnlocked', `${state.unlocked.length} / ${(CONFIG.prestigeUnlocks || []).length}`],
+    ];
+    el('statsGrid').innerHTML = rows.map(([key, value]) => `<div><dt>${T_(key)}</dt><dd>${value}</dd></div>`).join('');
+    setText(el('statsNote'), formatSeconds(state.playTime));
+  }
 
   el('exportBtn').addEventListener('click', () => {
     const box = el('importCode');
@@ -550,6 +773,27 @@ function startGame(root) {
     if (!raw) { note(T_('gr.importEmpty')); return; }
     const next = deserialize(raw, CONFIG);
     if (!next) { note(T_('gr.importBad')); return; }
+    const ok = await ask(T_('gr.importTitle'), T_('gr.importText'), T_('gr.importYes'));
+    if (!ok) return;
+    state = next;
+    away = null;
+    stage.setTree(idx.tree.get(state.tree.type), 1);
+    save();
+    el('settingsDialog').close();
+  });
+
+  el('exportFile').addEventListener('click', () => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const ok = downloadSave(`clockwork-grove-${stamp}.json`, serialize(state));
+    note(T_(ok ? 'gr.exported' : 'gr.shareFailed'));
+  });
+
+  el('importFile').addEventListener('change', async (event) => {
+    const text = await readFile(event.target);
+    event.target.value = '';
+    if (!text) return;
+    const next = deserialize(text, CONFIG);
+    if (!next) { note(T_('gr.fileBad')); return; }
     const ok = await ask(T_('gr.importTitle'), T_('gr.importText'), T_('gr.importYes'));
     if (!ok) return;
     state = next;
@@ -580,6 +824,9 @@ function startGame(root) {
     el('importCode').value = '';
     paintSound();
     renderAchievements();
+    renderStats();
+    // Say it plainly when the browser refuses storage, instead of letting the run vanish.
+    if (storageMode() === 'memory') note(T_('gr.memoryOnly'));
     el('settingsDialog').showModal();
   });
   paintSound();

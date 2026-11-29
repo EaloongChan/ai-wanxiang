@@ -8,7 +8,7 @@
 import { esc, fmtInt } from './utils.mjs';
 import { icon } from './icons.mjs';
 import { T } from './strings.mjs';
-import { pick } from './i18n.mjs';
+import { loc, pick } from './i18n.mjs';
 
 /* ---------------- cards ---------------- */
 
@@ -22,6 +22,16 @@ export function gameCard(game, lang = 'en') {
     <span class="btn btn-primary">${icon('play', 16)} ${esc(T(lang, 'card.play'))}</span>
   </span>
 </a>`;
+}
+
+/**
+ * Three other tools, for the bottom of a tool page. Internal links are how a reader who
+ * arrived for one conversion discovers the rest without going back to the index.
+ */
+export function relatedTools(tools, currentId, lang = 'en') {
+  const others = tools.filter((x) => x.id !== currentId).slice(0, 3);
+  if (!others.length) return '';
+  return `<section class="section" aria-labelledby="related-h"><div class="section-head"><h2 id="related-h">${esc(T(lang, 'tool.related'))}</h2></div><div class="tool-grid">${others.map((x) => toolCard({ ...x, href: loc(x.path, lang) }, lang)).join('')}</div></section>`;
 }
 
 export function toolCard(tool, lang = 'en') {
@@ -50,10 +60,11 @@ export function gameShell(game, { standalone = false, lang = 'en' } = {}) {
     <div class="hud-res hud-gears" id="hudGearsWrap" hidden><span class="hud-ic" aria-hidden="true">${icon('gear', 16)}</span><b id="hudGears">0</b></div>
     <div class="hud-res hud-ms" id="hudMsWrap" hidden><span class="hud-ic" aria-hidden="true">${icon('bolt', 16)}</span><b id="hudMainsprings">0</b></div>
     <div class="combo" id="combo" hidden><b id="comboN">0</b><span>${t('gr.combo')} ×<b id="comboX">1.0</b></span></div>
+    <div class="burst-badge" id="burstBadge" hidden>${t('gr.burstBadge')}</div>
     <button class="icon-btn hud-btn" id="settingsBtn" aria-label="${t('gr.settings')}">${icon('gear', 20)}</button>
   </div>
 
-  <div class="tree-info"><span id="treeName">${tree0 ? esc(pick(tree0, 'name', lang)) : ''}</span><small id="treeTier"></small><div class="hp" role="progressbar" aria-label="${t('gr.hpAria')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i id="hpBar"></i></div></div>
+  <div class="tree-info"><span id="treeName">${tree0 ? esc(pick(tree0, 'name', lang)) : ''}</span><small id="treeTier"></small><span class="mod-badge" id="modBadge" hidden></span><div class="hp" role="progressbar" aria-label="${t('gr.hpAria')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i id="hpBar"></i></div></div>
   <p class="game-hint" id="gameHint">${icon('axe', 18)} <span id="hintText">${t('gr.hint')}</span></p>
   <p class="game-goal" id="gameGoal" hidden></p>
   <div class="ach-toast" id="achToast" role="status" aria-live="polite" hidden><b>${t('gr.achievement')}</b><span id="achToastName"></span></div>
@@ -67,7 +78,10 @@ export function gameShell(game, { standalone = false, lang = 'en' } = {}) {
       <button class="tab" role="tab" id="tab-rewind" aria-selected="false" aria-controls="panel-rewind" data-tab="rewind" tabindex="-1">${icon('refresh', 16)} ${t('gr.rewind')}</button>
     </div>
     <div class="drawer-body">
-      <div class="drawer-panel" id="panel-up" role="tabpanel" aria-labelledby="tab-up" data-panel="up"><div id="upgradeList"></div></div>
+      <div class="drawer-panel" id="panel-up" role="tabpanel" aria-labelledby="tab-up" data-panel="up">
+        <div class="branch-box" id="branchBox"></div>
+        <div id="upgradeList"></div>
+      </div>
       <div class="drawer-panel" id="panel-zones" role="tabpanel" aria-labelledby="tab-zones" data-panel="zones" hidden><div id="zoneList"></div></div>
       <div class="drawer-panel" id="panel-rewind" role="tabpanel" aria-labelledby="tab-rewind" data-panel="rewind" hidden><div id="rewindPanel"></div></div>
     </div>
@@ -77,12 +91,22 @@ export function gameShell(game, { standalone = false, lang = 'en' } = {}) {
     <form method="dialog" class="sheet-body">
       <h2 id="settingsTitle">${t('gr.settings')}</h2>
       <button class="row-btn" id="soundBtn" type="button"><span id="soundLabel">${t('gr.soundOn')}</span></button>
+      <label class="vol-row" for="volRange"><span>${t('gr.volume')}</span><input id="volRange" type="range" min="0" max="100" step="5" value="70" aria-label="${t('gr.volume')}"></label>
+      <button class="row-btn" id="assistBtn" type="button"><span id="assistLabel">${t('gr.assistOff')}</span></button>
       <button class="row-btn" id="exportBtn" type="button">${t('gr.export')}</button>
       <label class="field-label" for="importCode">${t('gr.saveCode')}</label>
       <textarea class="g-field" id="importCode" rows="3" spellcheck="false" autocomplete="off" placeholder="${t('gr.saveCodePlaceholder')}"></textarea>
       <p class="sheet-note" id="importMsg" role="status" hidden></p>
       <button class="row-btn" id="importBtn" type="button">${t('gr.import')}</button>
+      <button class="row-btn" id="exportFile" type="button">${t('gr.exportFile')}</button>
+      <label class="row-btn" for="importFile">${t('gr.importFile')}</label>
+      <input class="visually-hidden" type="file" id="importFile" accept="application/json,.json,.txt">
       <p class="sheet-note">${t('gr.saveNote')}</p>
+      <details class="ach-box" id="statsBox">
+        <summary><span>${t('gr.stats')}</span><span class="ach-count" id="statsNote"></span></summary>
+        <dl class="stats-grid" id="statsGrid"></dl>
+        <button class="row-btn" id="shareStats" type="button">${t('gr.shareCard')}</button>
+      </details>
       <details class="ach-box" id="achDetails">
         <summary><span>${t('gr.achTitle')}</span><span class="ach-count" id="achCount"></span></summary>
         <ul class="ach-list" id="achList"></ul>
@@ -141,6 +165,7 @@ function shellSens(tool, lang, t) {
     ${field('dpi', T(lang, 'tu.sens.dpi'), number('dpi', '800', { step: '1', min: '1', inputmode: 'numeric' }))}
     ${field('dpiTo', T(lang, 'tu.sens.dpiTo'), number('dpiTo', ''), esc(T(lang, 'tu.sens.dpiHint')))}
   </div>
+  <div class="preset-row" id="sensPresets" role="group" aria-label="${esc(T(lang, 'tu.sens.presets'))}"></div>
   <p class="tool-error" id="toolError" role="alert" hidden></p>
 </form>
 <div class="tool-result" id="toolResult" aria-live="polite">
@@ -151,6 +176,7 @@ function shellSens(tool, lang, t) {
     <div class="result-cell"><span>${t('tu.sens.edpi')}</span><b id="resEdpi"></b></div>
     <div class="result-cell"><span>${t('tu.sens.counts')}</span><b id="resCounts"></b></div>
   </div>
+  <div class="result-figure" id="sensRuler"></div>
   <h2 class="result-sub">${t('tu.sens.sameFeel')}</h2>
   <table class="result-table"><thead><tr><th scope="col">${t('tu.sens.colGame')}</th><th scope="col">${t('tu.sens.colSens')}</th><th scope="col">${t('tu.sens.colYaw')}</th></tr></thead><tbody id="resTable"></tbody></table>
 </div>`;
@@ -166,6 +192,7 @@ function shellFov(tool, lang, t) {
     ${field('fromAspect', T(lang, 'tu.fov.from'), select('fromAspect', opts, '16:9'))}
     ${field('toAspect', T(lang, 'tu.fov.to'), select('toAspect', opts, '21:9'))}
   </div>
+  <div class="preset-row" id="fovPresets" role="group" aria-label="${esc(T(lang, 'tu.fov.presets'))}"></div>
   <p class="tool-error" id="toolError" role="alert" hidden></p>
 </form>
 <div class="tool-result" id="toolResult" aria-live="polite">
@@ -175,6 +202,7 @@ function shellFov(tool, lang, t) {
     <div class="result-cell"><span>${T(lang, 'tu.fov.resH', { aspect: '<span id="resToLabel"></span>' })}</span><b id="resHTo"></b></div>
     <div class="result-cell"><span>${t('tu.fov.resH169')}</span><b id="resH169"></b></div>
   </div>
+  <div class="result-figure" id="fovDiagram"></div>
   <h2 class="result-sub">${t('tu.fov.mult')}</h2>
   <p class="result-note" id="fovNote"></p>
 </div>`;
@@ -182,7 +210,7 @@ function shellFov(tool, lang, t) {
 
 function shellSteam(tool, lang, t) {
   return `<form class="tool-form" id="toolForm" autocomplete="off" novalidate>
-  ${field('steamInput', T(lang, 'tu.steam.input'), `<input class="field" type="text" id="steamInput" placeholder="${esc(T(lang, 'tu.steam.placeholder'))}" spellcheck="false">`, esc(T(lang, 'tu.steam.hint')))}
+  ${field('steamInput', T(lang, 'tu.steam.input'), `<textarea class="field" id="steamInput" rows="2" placeholder="${esc(T(lang, 'tu.steam.placeholder'))}" spellcheck="false"></textarea>`, esc(T(lang, 'tu.steam.hint')))}
   <p class="tool-error" id="toolError" role="alert" hidden></p>
 </form>
 <div class="tool-result" id="toolResult" aria-live="polite">
@@ -218,6 +246,7 @@ function shellDiscord(tool, lang, t) {
 
 function shellPrompt(tool, lang, t) {
   return `<form class="tool-form" id="toolForm" autocomplete="off" novalidate>
+  ${field('ptSearch', T(lang, 'tu.pt.search'), `<input class="field" id="ptSearch" type="search" autocomplete="off" placeholder="${esc(T(lang, 'tu.pt.searchPlaceholder'))}">`)}
   ${field('ptPick', T(lang, 'tu.pt.template'), select('ptPick', [{ value: '', label: T(lang, 'tu.pt.loading') }], ''))}
   ${field('ptCustom', T(lang, 'tu.pt.custom'), `<textarea class="field" id="ptCustom" rows="4" spellcheck="false" placeholder="${esc(T(lang, 'tu.pt.customPlaceholder'))}"></textarea>`, esc(T(lang, 'tu.pt.customHint')))}
   <fieldset class="field" id="ptVars"><legend>${t('tu.pt.vars')}</legend><p class="hint">${t('tu.pt.noBlanks')}</p></fieldset>

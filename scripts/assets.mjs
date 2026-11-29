@@ -3,7 +3,7 @@
  *
  *   node scripts/assets.mjs
  *
- *   public/og.png                 1200×630  share image for pages without their own
+ *   public/og.jpg                 1200×630  share image for pages without their own
  *   public/apple-touch-icon.png   180×180    home-screen icon
  *   public/favicon.ico            48×48      browsers ask for this even when an SVG is declared
  *
@@ -68,13 +68,16 @@ try {
   console.log('  站点图标与默认分享图');
   console.log('  ' + '─'.repeat(48));
   const [og, touch, fav] = await shoot([
-    { out: path.join(PUB, 'og.png'), html: ogHtml, width: 1200, height: 630 },
-    { out: path.join(PUB, 'apple-touch-icon.png'), html: iconHtml(180), width: 180, height: 180 },
-    { html: iconHtml(48), width: 48, height: 48 },
+    { out: path.join(PUB, 'og.jpg'), html: ogHtml, width: 1200, height: 630 },
+    { out: path.join(PUB, 'apple-touch-icon.png'), html: iconHtml(180), width: 180, height: 180, format: 'png' },
+    { html: iconHtml(48), width: 48, height: 48, format: 'png' },
+    // Home-screen sizes a browser requires before it will offer to install the site.
+    { out: path.join(PUB, 'icon-192.png'), html: iconHtml(192), width: 192, height: 192, format: 'png' },
+    { out: path.join(PUB, 'icon-512.png'), html: iconHtml(512), width: 512, height: 512, format: 'png' },
   ]);
   console.log('');
   // ICO container: 6-byte header + 16-byte directory entry + PNG data. Simple enough to write by hand.
-  const png = fav.png;
+  const png = fav.bytes;
   const dir = Buffer.alloc(16);
   dir[0] = 48; dir[1] = 48; dir[2] = 0; dir[3] = 0; dir[4] = 1; dir[5] = 0; dir[6] = 32; dir[7] = 0;
   dir.writeUInt32LE(png.length, 8);
@@ -83,8 +86,8 @@ try {
   fs.writeFileSync(path.join(PUB, 'favicon.ico'), ico);
 
   const kb = (b) => `${(b.length / 1024).toFixed(1)} KB`;
-  console.log(`  ✓ public/og.png                 ${kb(og.png)}`);
-  console.log(`  ✓ public/apple-touch-icon.png   ${kb(touch.png)}`);
+  console.log(`  ✓ public/og.jpg                 ${kb(og.bytes)}`);
+  console.log(`  ✓ public/apple-touch-icon.png   ${kb(touch.bytes)}`);
   console.log(`  ✓ public/favicon.ico            ${kb(ico)}`);
   console.log('');
 } catch (e) {

@@ -20,6 +20,7 @@
     "links": [
       { "label": "About", "href": "/about/", "zh": { "label": "关于" } },
       { "label": "Contact", "href": "/contact/", "zh": { "label": "联系" } },
+      { "label": "Changelog", "href": "/changelog/", "zh": { "label": "更新记录" } },
       { "label": "Privacy", "href": "/privacy/", "zh": { "label": "隐私" } }
     ],
     "repoUrl": "https://github.com/EaloongChan/ai-wanxiang",

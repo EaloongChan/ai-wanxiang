@@ -64,6 +64,30 @@
 .ach-list li b{font-weight:600;color:var(--g-text)}
 .ach-list li span{color:var(--g-text-3)}
 .ach-list li.done b::before{content:'✓ ';color:var(--g-ok)}
+.burst-badge{position:absolute;z-index:4;right:16px;top:58px;padding:6px 12px;border:1px solid rgba(63,214,197,.6);border-radius:999px;background:rgba(63,214,197,.12);color:var(--g-teal-strong);font:600 11px/1.2 var(--g-mono);letter-spacing:.04em;animation:burst-pulse 1.4s ease-in-out infinite;pointer-events:none}
+@keyframes burst-pulse{0%,100%{opacity:.75}50%{opacity:1}}
+/* ---- district rule badge ---- */
+.mod-badge{display:inline-flex;align-items:center;gap:4px;margin-left:8px;padding:2px 8px;border:1px solid rgba(63,214,197,.45);border-radius:999px;color:var(--g-teal-strong);background:rgba(63,214,197,.08);font:600 10.5px/1.4 var(--g-mono);letter-spacing:.03em;vertical-align:middle;cursor:help}
+.mod-badge[hidden]{display:none!important}
+/* ---- specialisation picks ---- */
+.branch-box{display:grid;gap:7px;margin:0 0 12px}
+.branch-title{display:flex;justify-content:space-between;align-items:baseline;margin:0;font:600 10.5px/1 var(--g-mono);letter-spacing:.09em;text-transform:uppercase;color:var(--g-text-3)}
+.branch-title em{font-style:normal;color:var(--g-amber-strong)}
+.branch-card{display:grid;gap:2px;text-align:left;padding:9px 11px;border:1px solid var(--g-line);border-radius:10px;background:var(--g-panel-2);color:var(--g-text);cursor:pointer;font:400 12.5px/1.4 var(--g-sans);transition:border-color .12s ease,background .12s ease,transform .12s ease}
+.branch-card:hover{border-color:#2b3654}
+.branch-card b{font:600 13px/1.2 var(--g-sans)}
+.branch-card span{color:var(--g-text-3)}
+.branch-card em{font-style:normal;font:600 10.5px/1.2 var(--g-mono);color:var(--g-amber-strong)}
+.branch-card.picked{border-color:rgba(255,176,32,.6);background:rgba(255,176,32,.08);transform:translateY(-1px)}
+.branch-card[aria-disabled="true"]{cursor:default;border-style:dashed}
+.branch-card[aria-disabled="true"] em{color:var(--g-text-3)}
+/* ---- volume + statistics ---- */
+.vol-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 2px 10px;font:500 13px/1.2 var(--g-sans);color:var(--g-text-2)}
+.vol-row input{flex:1;max-width:170px;accent-color:#ffb020}
+.stats-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 10px;margin:0;padding:0 0 10px}
+.stats-grid div{display:flex;justify-content:space-between;gap:8px;padding:4px 7px;border-radius:6px;background:rgba(255,255,255,.02)}
+.stats-grid dt{color:var(--g-text-3);font-size:12px}
+.stats-grid dd{margin:0;font:600 12.5px/1.2 var(--g-mono);color:var(--g-text)}
 @keyframes hint-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
 @media (max-width:860px){.game-hint{margin-top:26%}}
 

@@ -84,6 +84,20 @@ b,strong{font-weight:600;color:var(--text)}
 .icon-btn{display:inline-grid;place-items:center;width:42px;height:42px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--text);cursor:pointer}
 .icon-btn:hover{border-color:var(--amber);color:var(--amber-strong)}
 .menu-btn{display:none}
+/* ---- site search ---- */
+.search-dialog{border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--text);padding:0;width:min(560px,calc(100vw - 28px));box-shadow:0 24px 60px rgba(0,0,0,.55)}
+.search-dialog::backdrop{background:rgba(4,6,12,.62);backdrop-filter:blur(3px)}
+.search-box{padding:14px}
+.search-input{width:100%;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text);font:400 15px/1.4 var(--sans);padding:11px 12px}
+.search-input::placeholder{color:#7c869f}
+.search-input:focus{outline:none;border-color:var(--amber)}
+.search-results{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:2px;max-height:min(52vh,320px);overflow:auto}
+.search-results li{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.search-results a{flex:1;display:block;padding:8px 10px;border-radius:8px;color:var(--text);text-decoration:none;border-left:2px solid transparent}
+.search-results a:hover,.search-results a:focus-visible{border-left-color:var(--amber);background:rgba(255,176,32,.08);outline:none}
+.search-results li span{color:var(--text-3);font:500 11px/1 var(--mono);text-transform:uppercase;letter-spacing:.06em;padding-right:6px}
+.search-hint{margin:8px 2px 0;color:var(--text-3);font-size:12px}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
 /* Chinese needs slightly looser lines and no negative tracking: the letters are square. */
 html[lang="zh-CN"] body{line-height:1.75}
@@ -111,6 +125,22 @@ html[lang="zh-CN"] .game-card-name,html[lang="zh-CN"] .tool-card-name{letter-spa
 .nf-zh{color:var(--text-2);font-size:15px;margin:0 0 22px}
 .nf-zh a{color:var(--amber-strong);text-decoration:none;border-bottom:1px solid rgba(255,176,32,.4)}
 .nf-zh a:hover{border-bottom-color:var(--amber)}
+.nf-suggest-label{margin:26px 0 10px;font:600 11px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--text-3)}
+.nf-suggest{display:flex;flex-wrap:wrap;gap:8px 14px;margin:0;padding:0;list-style:none}
+.nf-suggest a{display:inline-flex;align-items:center;min-height:24px;color:var(--text-2);text-decoration:none;border-bottom:1px solid var(--line);font-size:14px}
+.nf-suggest a:hover{color:var(--amber-strong);border-bottom-color:rgba(255,176,32,.5)}
+/* ---- changelog ---- */
+.changelog{list-style:none;margin:0;padding:0;display:grid;gap:26px}
+.cl-entry{display:grid;grid-template-columns:120px minmax(0,1fr);gap:20px;padding-bottom:22px;border-bottom:1px solid var(--line)}
+.cl-entry:last-child{border-bottom:0;padding-bottom:0}
+.cl-date{font:500 12px/1.6 var(--mono);letter-spacing:.04em;color:var(--amber-strong);padding-top:4px}
+.cl-body h2{margin:0 0 8px;font-size:19px;font-weight:600}
+.cl-body ul{margin:0;padding-left:18px;color:var(--text-2);font-size:15px;line-height:1.7}
+.cl-body li{margin:0 0 4px}
+@media (max-width:640px){
+  .cl-entry{grid-template-columns:minmax(0,1fr);gap:6px}
+  .cl-date{padding-top:0}
+}
 .hero-points{display:flex;flex-wrap:wrap;gap:8px 22px;list-style:none;padding:0;margin:22px 0 0;color:var(--text-2);font-size:14px}
 .hero-points li{display:inline-flex;align-items:center;gap:8px;margin:0}
 .hero-points .ic{color:var(--teal)}
@@ -217,6 +247,14 @@ fieldset.field{border:1px dashed var(--line);border-radius:var(--r-sm);padding:1
 .result-label{color:var(--text-2);font-size:14px}
 .result-hero b{font-family:var(--mono);font-size:clamp(30px,4vw,44px);font-weight:600;color:var(--amber-strong);line-height:1.1;letter-spacing:-.02em;word-break:break-all}
 .result-hero .copy-btn{align-self:flex-start}
+/* Tool figures: line drawings, same ink as the prose. */
+.result-figure{margin:18px 0 6px}
+.tool-figure{width:100%;max-width:380px;height:auto;display:block}
+.result-table tr.is-bad td{color:var(--danger)}
+/* In batch mode the single-result block is replaced, not stacked on top. */
+#toolResult.is-batch .result-hero,
+#toolResult.is-batch .copy-list,
+#toolResult.is-batch #resMeta{display:none}
 .result-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 .result-cell{display:flex;flex-direction:column;gap:4px;background:var(--bg-elev);border:1px solid var(--line-soft);border-radius:var(--r-sm);padding:12px 14px}
 .result-cell span{color:var(--text-3);font-size:12px}

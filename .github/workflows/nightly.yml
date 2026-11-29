@@ -1,6 +1,6 @@
 # The browser checks need a real Chromium and a local server, so they run once a day
-# rather than on every push. Screenshots are kept when the run fails: a layout break is
-# much easier to judge from the picture than from the assertion message.
+# rather than on every push. Three shards run in parallel: the whole suite in one job takes
+# several minutes, and a failure in the game tests should not delay the site tests.
 name: nightly-browser
 
 on:
@@ -14,6 +14,16 @@ permissions:
 jobs:
   browser:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: game
+            prefixes: "game depth share"
+          - shard: tools
+            prefixes: "tool i18n portal"
+          - shard: site
+            prefixes: "site retention security"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,13 +39,25 @@ jobs:
             sleep 1
           done
           curl -sf http://127.0.0.1:4173/ > /dev/null && echo "server up"
-      - name: Interaction tests, page audit, accessibility
-        run: npm run verify:browser
+      - name: Interaction tests (shard: ${{ matrix.shard }})
+        run: |
+          for prefix in ${{ matrix.prefixes }}; do
+            echo "::group::selftest $prefix"
+            node scripts/selftest.mjs "$prefix" || exit 1
+            echo "::endgroup::"
+          done
+      # Page audit and accessibility only need one shard; running them three times would
+      # triple the runtime for the same answer.
+      - name: Page audit and accessibility
+        if: matrix.shard == 'site'
+        run: |
+          node scripts/audit.mjs
+          node scripts/a11y.mjs
       - name: Keep screenshots on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: audit-screenshots
+          name: audit-screenshots-${{ matrix.shard }}
           path: |
             .audit/
             /tmp/serve.log

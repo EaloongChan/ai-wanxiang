@@ -424,7 +424,7 @@ test('save: v1 migrates, and a broken district list still owns the first distric
   delete v1.lastDailyDay;
   delete v1.dailyCount;
   const migrated = deserialize(JSON.stringify(v1), config, flat);
-  assert.equal(migrated.v, 2);
+  assert.equal(migrated.v, SAVE_VERSION);
   assert.deepEqual(migrated.achievements, []);
   assert.equal(migrated.lastDailyDay, -1);
   assert.equal(migrated.timber, 500);
@@ -484,6 +484,164 @@ test('display: extreme numbers never come back as NaN', () => {
   assert.equal(formatSeconds(3599), '59m 59s');
   assert.equal(formatSeconds(86400), '24h 0m');
   assert.equal(formatSeconds(-5), '-5s');
+});
+
+/* ---- depth: branches, modifiers, skills, prestige unlocks ---- */
+
+test('branches: gated, capped at two, and folded into derived()', () => {
+  const s = createState(config, flat);
+  // Not enough levels in the branch yet.
+  assert.deepEqual(applyAction(s, { t: 'branch', id: 'axe' }, config, flat), []);
+  s.up = { axe: 4 };
+  const ev = applyAction(s, { t: 'branch', id: 'axe' }, config, flat);
+  assert.equal(ev[0].k, 'branch');
+  assert.deepEqual(s.branches, ['axe']);
+  assert.equal(derived(s, config).click, config.baseClick + 4 + 1);   // base + 4 axe levels + branch +1
+
+  const again = applyAction(s, { t: 'branch', id: 'axe' }, config, flat);
+  assert.deepEqual(again, [], 'the same branch cannot be taken twice');
+
+  s.up = { axe: 4, choppers: 4, overdrive: 4 };
+  assert.equal(applyAction(s, { t: 'branch', id: 'rig' }, config, flat)[0].k, 'branch');
+  assert.deepEqual(applyAction(s, { t: 'branch', id: 'clockwork' }, config, flat), [], 'only two of three');
+  assert.equal(s.branches.length, 2);
+});
+
+test('modifiers: rolled per district, tougher wood pays more', () => {
+  const s = createState(config, flat);
+  assert.ok(config.modifiers.some((m) => m.id === s.modifier), 'a new run already has one');
+
+  // "Dense Growth": +40% health, +80% yield.
+  s.modifier = 'dense';
+  const st = derived(s, config);
+  assert.equal(st.treeHpMult, 1.4);
+  assert.ok(st.yieldMult > 1.7 && st.yieldMult < 1.9);
+
+  // After the current tree falls, the next one grows with the modifier applied.
+  s.up = { axe: 40 };
+  s.tree.hp = 1;
+  applyAction(s, 'chop', config, flat);
+  assert.equal(s.tree, null);
+  advance(s, config.treeGapSeconds + 0.2, config, flat);
+  const def = config.trees.find((t) => t.id === s.tree.type);
+  assert.ok(Math.abs(s.tree.maxHp - def.hp * 1.4) < 1e-9);
+});
+
+test('modifiers: loose gears add one gear per felled gear tree', () => {
+  const s = createState(config, flat);
+  s.zones = ['thicket', 'quarry'];
+  s.zone = 'quarry';
+  s.modifier = 'geared';
+  s.up = { axe: 40 };
+  // rng 0.99 lands on the last pool entry, which in the quarry is iron oak (drops gears).
+  const pick = () => 0.99;
+  // Force a respawn in the new district: the tree in hand was grown in the thicket.
+  s.tree = null;
+  s.gap = 0;
+  advance(s, 0.1, config, pick);
+  while (s.tree && s.gears === 0) applyAction(s, 'chop', config, pick);
+  const def = config.trees.find((t) => t.id === 'iron-oak');
+  assert.ok(s.gears >= def.gears + 1, `expected at least ${def.gears + 1} gears, got ${s.gears}`);
+});
+
+test('skills: a charged swing is one swing with more damage, overkill still pays', () => {
+  const s = createState(config, flat);
+  const plain = createState(config, flat);
+  s.modifier = 'plain';
+  plain.modifier = 'plain';
+  const one = applyAction(plain, { t: 'chop' }, config, flat)[0];
+  const charged = applyAction(s, { t: 'chop', power: 2 }, config, flat)[0];
+  assert.equal(charged.dealt, one.dealt * 2);
+  assert.equal(charged.amount, one.amount * 2);
+  assert.equal(s.combo, 1, 'a charged swing still counts as one combo step');
+});
+
+test('skills: burst needs a real combo and spends it', () => {
+  const s = createState(config, flat);
+  s.modifier = 'plain';
+  const burst = config.skills.burst;
+  assert.deepEqual(applyAction(s, { t: 'burst' }, config, flat), [], 'no combo, no burst');
+
+  s.combo = burst.minCombo;
+  const events = applyAction(s, { t: 'burst' }, config, flat);
+  assert.equal(events[0].k, 'burst');
+  assert.equal(s.combo, 0);
+  const hit = events.find((e) => e.k === 'hit');
+  assert.ok(hit && hit.crit, 'a burst always lands as a critical');
+  assert.ok(hit.amount > 0);
+});
+
+test('prestige: unlocks arrive at 1, 3 and 5 and change the next run', () => {
+  const runOnce = (prestiges) => {
+    const s = createState(config, flat);
+    s.modifier = 'plain';
+    s.zones = config.zones.map((z) => z.id);
+    s.zone = config.zones[config.zones.length - 1].id;
+    s.prestiges = prestiges;
+    s.total = 6e6;
+    s.up = { axe: 8, choppers: 3 };
+    s.branches = ['axe'];
+    const events = applyAction(s, 'prestige', config, flat);
+    return { s, events };
+  };
+
+  const first = runOnce(0);
+  assert.ok(first.s.unlocked.includes('blueprint'));
+  assert.ok(first.s.up.axe >= 2, 'blueprint keeps a quarter of the strongest upgrade');
+  assert.deepEqual(first.s.branches, [], 'the branch pick is spent, that is the point of a new run');
+  assert.deepEqual(first.events[0].unlocked, ['blueprint']);
+
+  const third = runOnce(2);
+  assert.ok(third.s.unlocked.includes('reroll'));
+  assert.equal(third.s.up.choppers, undefined, 'no head start before five');
+
+  const fifth = runOnce(4);
+  assert.ok(fifth.s.unlocked.includes('headstart'));
+  assert.equal(fifth.s.up.choppers, 1);
+});
+
+test('prestige: reroll is available only after unlocking it, once per district', () => {
+  const s = createState(config, flat);
+  s.modifier = 'plain';
+  assert.deepEqual(applyAction(s, { t: 'reroll' }, config, flat), [], 'locked');
+
+  s.unlocked = ['reroll'];
+  const events = applyAction(s, { t: 'reroll' }, config, flat);
+  assert.equal(events[0].k, 'reroll');
+  assert.notEqual(s.modifier, 'plain');
+  assert.equal(s.rerollUsed, true);
+  assert.deepEqual(applyAction(s, { t: 'reroll' }, config, flat), [], 'once per district');
+});
+
+test('save: v2 migrates to v3 with the new fields empty', () => {
+  const s = createState(config, flat);
+  s.timber = 321;
+  const raw = JSON.parse(serialize(s));
+  const v2 = { ...raw, v: 2 };
+  delete v2.branches;
+  delete v2.modifier;
+  delete v2.unlocked;
+  delete v2.stats;
+  const loaded = deserialize(JSON.stringify(v2), config, flat);
+  assert.equal(loaded.v, 3);
+  assert.equal(loaded.timber, 321);
+  assert.deepEqual(loaded.branches, []);
+  assert.deepEqual(loaded.unlocked, []);
+  assert.equal(loaded.modifier, null, 'no modifier invented for an old save');
+  assert.equal(loaded.stats.fastestZone, 0);
+});
+
+test('save: a hand-edited file cannot grant three branches or unknown unlocks', () => {
+  const s = createState(config, flat);
+  const raw = JSON.parse(serialize(s));
+  raw.branches = ['axe', 'rig', 'clockwork', 'nonsense'];
+  raw.unlocked = ['blueprint', 'made-up'];
+  raw.modifier = 'not-a-modifier';
+  const loaded = deserialize(JSON.stringify(raw), config, flat);
+  assert.equal(loaded.branches.length, 2);
+  assert.ok(!loaded.branches.includes('nonsense'));
+  assert.deepEqual(loaded.unlocked, ['blueprint']);
+  assert.equal(loaded.modifier, null);
 });
 
 test('pacing guards: every player model lands inside the same broad bounds', () => {

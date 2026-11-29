@@ -28,6 +28,31 @@ improvement to the same batch, never "add more content".
 
 ## Log
 
+### 2026-11-29 — the service worker caches the shell, not the site
+
+`/sw.js` precaches thirteen files (home and game pages in both languages, the stylesheets,
+the scripts, two fonts). Navigations are network-first with a cached fallback; hashed assets
+are cache-first. Reason: a full-site precache would be tens of megabytes for pages a reader
+may never open, and a stale shell is worse than no shell. `sw.js` itself is served with
+`max-age=0, must-revalidate` so a new version is picked up on the next load.
+
+### 2026-11-29 — visual regression runs locally, not in CI
+
+Baselines live in `test/visual/` and compare 3 deterministic pages × 2 viewports. They are
+not part of CI: JPEG rendering and font rasterisation differ between Windows and the Linux
+runner, so the same page would show as "changed" for reasons that have nothing to do with the
+code. The game page is excluded for a different reason — it draws a random tree per load.
+Run `npm run visual` before a visual change and `npm run visual:update` when the change is
+intended.
+
+### 2026-11-29 — the save falls back to memory rather than failing
+
+`storage.js` catches every storage error (private mode, quota, embedded webviews) and keeps
+the run in memory for the session, telling the player in the settings panel that progress
+will not survive a reload. Reason: a silent failed save looks exactly like a working one
+until the tab closes.
+
+
 ### 2026-11-28 — analytics shipped switched off
 
 The beacon and Worker are in the repository; both flags in `data/site.config.json` stay false

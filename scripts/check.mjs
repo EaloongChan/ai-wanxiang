@@ -136,17 +136,24 @@ for (const g of games) {
     bad(`games/${g.id}: 缺 achievements.json`);
   } else {
     const ach = JSON.parse(fs.readFileSync(achFile, 'utf8'));
-    if (ach.length !== 20) bad(`games/${g.id}/achievements.json: 应为 20 条，现在是 ${ach.length}`);
+    if (ach.length !== 40) bad(`games/${g.id}/achievements.json: 应为 40 条，现在是 ${ach.length}`);
     unique(ach.map((a) => a.id), `games/${g.id}/achievements.json`);
-    const METRICS = ['felled', 'clicks', 'total', 'lifetime', 'zones', 'prestiges', 'playTime', 'upgradeLevels'];
+    const METRICS = ['felled', 'clicks', 'total', 'lifetime', 'zones', 'prestiges', 'playTime', 'upgradeLevels',
+      'bestCombo', 'branches', 'gears', 'unlocks'];
+    const FEATS = ['chargedFell', 'burstFell', 'noRigZone'];
     const byMetric = new Map();
     for (const a of ach) {
       const al = `games/${g.id}/achievements.json ${a.id}`;
-      NEED(a, ['id', 'group', 'metric', 'target', 'name', 'desc'], al);
-      if (!METRICS.includes(a.metric)) bad(`${al}: metric "${a.metric}" 不是逻辑层认识的指标`);
+      // Two kinds of achievement: a counter (metric) or a play-style flag (feat).
+      NEED(a, ['id', 'group', 'target', 'name', 'desc'], al);
+      if (a.feat) {
+        if (!FEATS.includes(a.feat)) bad(`${al}: feat "${a.feat}" 不是规则层会记录的玩法标记`);
+      } else if (!METRICS.includes(a.metric)) {
+        bad(`${al}: metric "${a.metric}" 不是逻辑层认识的指标`);
+      }
       if (!(a.target > 0)) bad(`${al}: target 必须大于 0`);
       if (!a.zh || !a.zh.name || !a.zh.desc) bad(`${al}: 缺中文名或中文说明`);
-      byMetric.set(a.metric, [...(byMetric.get(a.metric) || []), a.target]);
+      if (a.metric) byMetric.set(a.metric, [...(byMetric.get(a.metric) || []), a.target]);
     }
     for (const [metric, targets] of byMetric) {
       const sorted = [...targets].sort((a, b) => a - b);

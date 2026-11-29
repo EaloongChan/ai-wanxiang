@@ -11,9 +11,10 @@
  *   serialize / deserialize                   save and load
  */
 
-// v2 added achievements, the daily box and district rewards. Version 1 saves still load:
-// migrate() fills the new fields with defaults, so nobody loses progress to an update.
-export const SAVE_VERSION = 2;
+// v2 added achievements, the daily box and district rewards; v3 added branch choices,
+// district modifiers and per-run statistics. Older saves still load: migrate() fills the
+// new fields with defaults, so nobody loses progress to an update.
+export const SAVE_VERSION = 3;
 
 const IDX = new WeakMap();
 
@@ -36,25 +37,39 @@ const lvl = (state, id) => state.up[id] || 0;
 
 export function derived(state, config) {
   const acc = { click: 0, crit: 0, comboWindow: 0, comboMax: 0, chopper: 0, interval: 0, autoPower: 0,
-    value: 0, overdrive: 0, offline: 0, offlineCap: 0 };
+    value: 0, overdrive: 0, offline: 0, offlineCap: 0, comboBonus: 0 };
   for (const [id, n] of Object.entries(state.up)) {
     const up = configIndex(config).up.get(id);
     if (!up || !n) continue;
     for (const [stat, per] of Object.entries(up.effect)) acc[stat] += per * n;
   }
+  // Branch specialisations use the same stat names as upgrades, so they fold into the same
+  // accumulator instead of a second multiplier chain nobody can reason about.
+  for (const id of state.branches || []) {
+    const branch = (config.branches || []).find((b) => b.id === id);
+    if (!branch) continue;
+    for (const [stat, per] of Object.entries(branch.effect || {})) acc[stat] = (acc[stat] || 0) + per;
+  }
+  // The district modifier is the risk/reward knob: tougher wood only pays more because the
+  // same modifier raises the yield as well.
+  const mod = (config.modifiers || []).find((m) => m.id === state.modifier);
+  const modEffect = (mod && mod.effect) || {};
   let upgradeLevels = 0;
   for (const n of Object.values(state.up)) upgradeLevels += n;
   return {
-    click: config.baseClick + acc.click,
+    click: (config.baseClick + acc.click) * (modEffect.click || 1),
     crit: Math.min(0.8, acc.crit),
-    comboWindow: config.combo.baseWindow + acc.comboWindow,
+    comboWindow: config.combo.baseWindow + acc.comboWindow + (modEffect.comboWindow || 0),
     comboMaxSteps: config.combo.maxSteps + acc.comboMax,
+    comboBonus: config.combo.bonusPerStep + acc.comboBonus,
     choppers: acc.chopper,
-    interval: Math.max(config.auto.minInterval, config.auto.baseInterval - acc.interval),
+    interval: Math.max(config.auto.minInterval, config.auto.baseInterval - acc.interval - (modEffect.interval || 0)),
     autoPower: config.auto.basePower + acc.autoPower,
-    yieldMult: (1 + acc.value) * (1 + acc.overdrive) * (1 + config.prestige.bonusPerPoint * state.mainsprings),
+    yieldMult: (1 + acc.value) * (1 + acc.overdrive) * (1 + config.prestige.bonusPerPoint * state.mainsprings) * (modEffect.yield || 1),
     offlineEff: Math.min(1, config.offline.baseEfficiency + acc.offline),
     offlineCap: config.offline.baseCapSeconds + acc.offlineCap,
+    gearBonus: modEffect.gear || 0,
+    treeHpMult: modEffect.treeHp || 1,
     upgradeLevels,
   };
 }
@@ -73,6 +88,10 @@ const METRIC = {
   prestiges: (s) => s.prestiges,
   playTime: (s) => s.playTime,
   upgradeLevels: (s, _c, st) => st.upgradeLevels,
+  bestCombo: (s) => s.bestCombo,
+  branches: (s) => (s.branches || []).length,
+  gears: (s) => s.gears,
+  unlocks: (s) => (s.unlocked || []).length,
 };
 
 function checkAchievements(state, config, st, events) {
@@ -81,9 +100,10 @@ function checkAchievements(state, config, st, events) {
   const have = new Set(state.achievements);
   for (const a of defs) {
     if (have.has(a.id)) continue;
-    const read = METRIC[a.metric];
-    if (!read) continue;
-    if (read(state, config, st) >= a.target) {
+    // Two kinds: counters any run produces, and "did you play this way" flags set by the
+    // rules at the moment it happens. The second kind is what makes achievements teach.
+    const value = a.feat ? (state.feats && state.feats[a.feat] ? 1 : 0) : (METRIC[a.metric] ? METRIC[a.metric](state, config, st) : 0);
+    if (value >= (a.target || 1)) {
       state.achievements.push(a.id);
       have.add(a.id);
       events.push({ k: 'achieved', id: a.id, group: a.group });
@@ -126,10 +146,43 @@ export function claimDaily(state, nowMs, config) {
   return { ok: true, amount: status.amount, count: state.dailyCount };
 }
 
-/** Multiplier from the current combo: +bonusPerStep for every full `step` clicks, up to maxSteps. */
+/** Multiplier from the current combo: +comboBonus for every full `step` clicks, up to maxSteps. */
 export function comboMult(state, config, st = derived(state, config)) {
   const steps = Math.min(st.comboMaxSteps, Math.floor(state.combo / config.combo.step));
-  return 1 + steps * config.combo.bonusPerStep;
+  return 1 + steps * st.comboBonus;
+}
+
+/** Levels bought in one branch: the gate for picking that specialisation. */
+export function branchLevels(state, config, id) {
+  let n = 0;
+  for (const [upId, lvl] of Object.entries(state.up)) {
+    if ((config.branchOf || {})[upId] === id) n += lvl;
+  }
+  return n;
+}
+
+/** Which specialisations are takeable right now, and which are already taken. */
+export function branchOptions(state, config) {
+  const max = config.maxBranches || 2;
+  return (config.branches || []).map((b) => ({
+    id: b.id,
+    picked: (state.branches || []).includes(b.id),
+    levels: branchLevels(state, config, b.id),
+    gate: b.gate || 0,
+    available: !(state.branches || []).includes(b.id)
+      && state.branches.length < max
+      && branchLevels(state, config, b.id) >= (b.gate || 0),
+  }));
+}
+
+/** Pick a district modifier that is not the current one. */
+function rollModifier(state, config, rng) {
+  const all = config.modifiers || [];
+  if (!all.length) return;
+  const pool = all.filter((m) => m.id !== state.modifier);
+  const list = pool.length ? pool : all;
+  state.modifier = list[Math.min(list.length - 1, Math.floor(rng() * list.length))].id;
+  state.rerollUsed = false;
 }
 
 export function upgradeCost(up, level) {
@@ -202,6 +255,15 @@ export function createState(config, rng = Math.random) {
     zoneRewards: [],
     lastDailyDay: -1,
     dailyCount: 0,
+    branches: [],
+    // The first district is always plain: a new player should meet the game before they
+    // meet a rule that makes it harder. Modifiers start with the second district.
+    modifier: 'plain',
+    rerollUsed: false,
+    unlocked: [],
+    zoneSince: 0,
+    stats: { fastestZone: 0, zoneYield: {} },
+    feats: {},
   };
   spawnTree(s, config, rng);
   return s;
@@ -223,7 +285,10 @@ function spawnTree(state, config, rng) {
   const idx = configIndex(config);
   const zone = idx.zone.get(state.zone) || config.zones[0];
   const def = idx.tree.get(pickTree(zone, rng));
-  state.tree = { type: def.id, hp: def.hp, maxHp: def.hp, age: 0 };
+  // A district modifier can make wood tougher; health and max health move together, because
+  // payment is measured against max health (see hit()).
+  const hp = def.hp * derived(state, config).treeHpMult;
+  state.tree = { type: def.id, hp, maxHp: hp, age: 0 };
   state.gap = 0;
 }
 
@@ -236,11 +301,14 @@ function hit(state, dmg, crit, config, events) {
   // Overkill counts. Sparkwood is paid per point of damage, not per tree, so a stronger
   // axe always earns more even after it can fell a pine in one swing.
   const dealt = dmg * (crit ? config.critMult : 1);
-  const gain = (dealt / def.hp) * def.yield * st.yieldMult;
+  // The denominator is the tree's real health, not the species baseline: a modifier that
+  // makes wood tougher must pay more through its yield, not by inflating the fraction.
+  const gain = (dealt / state.tree.maxHp) * def.yield * st.yieldMult;
   state.timber += gain;
   state.total += gain;
   state.lifetime += gain;
   state.tree.hp -= dealt;
+  state.stats.zoneYield[state.zone] = (state.stats.zoneYield[state.zone] || 0) + gain;
   events.push({ k: 'hit', amount: gain, crit, dealt });
 
   if (state.tree.hp <= 1e-9) {
@@ -248,7 +316,10 @@ function hit(state, dmg, crit, config, events) {
     state.timber += bonus;
     state.total += bonus;
     state.lifetime += bonus;
-    state.gears += def.gears;
+    // Gears are deterministic: a district modifier adds flat extras rather than a dice roll,
+    // which keeps hit() free of randomness and the rules easy to test.
+    state.gears += def.gears ? def.gears + st.gearBonus : 0;
+    state.stats.zoneYield[state.zone] = (state.stats.zoneYield[state.zone] || 0) + bonus;
     state.felled += 1;
     state.tree = null;
     state.gap = config.treeGapSeconds;
@@ -277,11 +348,50 @@ export function applyAction(state, action, config, rng = Math.random) {
   if (t === 'chop') {
     if (!state.tree) return events;             // stump: the swing lands on nothing, combo is not broken
     const st = derived(state, config);
+    // A charged swing arrives as a bigger `power`; the rules treat it as one swing so the
+    // combo and the overkill rule behave exactly as they do for a tap.
+    const maxPower = (config.skills && config.skills.charge.maxMult) || 1;
+    const power = Math.min(maxPower, Math.max(1, Number(action.power) || 1));
     state.combo += 1;
     state.comboTimer = st.comboWindow;
     if (state.combo > state.bestCombo) state.bestCombo = state.combo;
     state.clicks += 1;
-    hit(state, st.click * comboMult(state, config, st), rng() < st.crit, config, events);
+    hit(state, st.click * comboMult(state, config, st) * power, rng() < st.crit, config, events);
+    if (power > 1 && events.some((e) => e.k === 'fell')) state.feats.chargedFell = true;
+    return done();
+  }
+
+  if (t === 'burst') {
+    const burst = config.skills && config.skills.burst;
+    if (!burst || !state.tree || state.combo < burst.minCombo) return events;
+    const st = derived(state, config);
+    const dmg = st.click * comboMult(state, config, st) * burst.mult;
+    events.push({ k: 'burst', combo: state.combo });
+    state.combo = 0;
+    state.comboTimer = 0;
+    hit(state, dmg, true, config, events);
+    if (events.some((e) => e.k === 'fell')) state.feats.burstFell = true;
+    return done();
+  }
+
+  if (t === 'branch') {
+    const branch = (config.branches || []).find((b) => b.id === action.id);
+    if (!branch) return events;
+    if ((state.branches || []).includes(branch.id)) return events;
+    if (state.branches.length >= (config.maxBranches || 2)) return events;
+    if (branchLevels(state, config, branch.id) < (branch.gate || 0)) return events;
+    state.branches.push(branch.id);
+    events.push({ k: 'branch', id: branch.id });
+    return done();
+  }
+
+  if (t === 'reroll') {
+    if (!state.unlocked.includes('reroll') || state.rerollUsed) return events;
+    const before = state.modifier;
+    rollModifier(state, config, rng);
+    if (state.modifier === before) rollModifier(state, config, rng);
+    state.rerollUsed = true;
+    events.push({ k: 'reroll', id: state.modifier });
     return done();
   }
 
@@ -309,8 +419,14 @@ export function applyAction(state, action, config, rng = Math.random) {
     }
     state.tree = null;
     state.gap = 0;
+    // Arriving in a district rolls its modifier: the same district is not the same place twice.
+    noteZoneTime(state);
+    rollModifier(state, config, rng);
+    state.zoneSince = state.playTime;
+    // Playing without automation is a style, not an accident: record it for the achievement.
+    if (branchLevels(state, config, 'rig') === 0 && !state.up.choppers) state.feats.noRigZone = true;
     spawnTree(state, config, rng);
-    events.push({ k: 'zone', id: zone.id, gears });
+    events.push({ k: 'zone', id: zone.id, gears, modifier: state.modifier });
     return done();
   }
 
@@ -320,14 +436,19 @@ export function applyAction(state, action, config, rng = Math.random) {
     state.zone = zone.id;
     state.tree = null;
     state.gap = 0;
+    noteZoneTime(state);
+    rollModifier(state, config, rng);
+    state.zoneSince = state.playTime;
     spawnTree(state, config, rng);
-    events.push({ k: 'select', id: zone.id });
-    return events;
+    events.push({ k: 'select', id: zone.id, modifier: state.modifier });
+    return done();
   }
 
   if (t === 'prestige') {
     const gain = prestigeGain(state, config);
     if (gain < 1) return events;
+    const kept = { ...state.up };
+    const keptBranches = [...state.branches];
     state.mainsprings += gain;
     state.prestiges += 1;
     state.timber = 0;
@@ -342,8 +463,38 @@ export function applyAction(state, action, config, rng = Math.random) {
     // District rewards and achievements already earned stay earned; the per-run list of
     // paid districts resets with the run.
     state.zoneRewards = [];
+    state.branches = [];
+    state.unlocked = [...state.unlocked];
+
+    // Prestige has to hand back a mechanic, not only a multiplier. Each unlock is checked
+    // against the new prestige count and announced once.
+    const announced = [];
+    for (const unlock of config.prestigeUnlocks || []) {
+      if (state.prestiges >= unlock.at && !state.unlocked.includes(unlock.id)) {
+        state.unlocked.push(unlock.id);
+        announced.push(unlock.id);
+      }
+    }
+    if (announced.includes('blueprint') || state.unlocked.includes('blueprint')) {
+      // Blueprints carry the strongest upgrade at a quarter of its level into the new run.
+      let bestId = null;
+      let bestLevel = 0;
+      for (const [id, level] of Object.entries(kept)) {
+        if (level > bestLevel) { bestId = id; bestLevel = level; }
+      }
+      const def = bestId && idx.up.get(bestId);
+      if (def) state.up[bestId] = Math.max(1, Math.min(def.max, Math.floor(bestLevel / 4)));
+    }
+    if (state.unlocked.includes('headstart')) {
+      state.up.choppers = Math.max(1, state.up.choppers || 0);
+    }
+    // Keeping the branch pick would remove the choice that makes the next run different.
+    void keptBranches;
+
+    state.zoneSince = state.playTime;
+    rollModifier(state, config, rng);
     spawnTree(state, config, rng);
-    events.push({ k: 'prestige', gain });
+    events.push({ k: 'prestige', gain, unlocked: announced });
     return done();
   }
 
@@ -418,7 +569,28 @@ function migrate(data) {
     data.dailyCount = 0;
     data.v = 2;
   }
+  if (data.v === 2) {
+    // v3 added branch picks, district modifiers and per-run statistics. A save from before
+    // that simply has none of them, which is exactly the state a fresh run starts in.
+    data.branches = [];
+    data.modifier = null;
+    data.rerollUsed = false;
+    data.unlocked = [];
+    data.zoneSince = 0;
+    data.stats = { fastestZone: 0, zoneYield: {} };
+    data.feats = {};
+    data.v = 3;
+  }
   return data;
+}
+
+/** Remember how long the previous district took, for the statistics panel. */
+function noteZoneTime(state) {
+  if (!state.zoneSince) return;
+  const spent = state.playTime - state.zoneSince;
+  if (spent > 1 && (!state.stats.fastestZone || spent < state.stats.fastestZone)) {
+    state.stats.fastestZone = spent;
+  }
 }
 
 export function serialize(state) {
@@ -471,6 +643,24 @@ export function deserialize(json, config, rng = Math.random) {
     felled: Math.floor(num(data.felled)),
     playTime: num(data.playTime),
     lastSeen: num(data.lastSeen),
+    // Branch picks are validated against the config and the per-run cap: a hand-edited save
+    // must not grant all three specialisations.
+    branches: Array.isArray(data.branches)
+      ? data.branches
+        .filter((id) => (config.branches || []).some((b) => b.id === id))
+        .slice(0, config.maxBranches || 2)
+      : [],
+    modifier: (config.modifiers || []).some((m) => m.id === data.modifier) ? data.modifier : null,
+    rerollUsed: !!data.rerollUsed,
+    unlocked: Array.isArray(data.unlocked)
+      ? data.unlocked.filter((id) => (config.prestigeUnlocks || []).some((u) => u.id === id))
+      : [],
+    zoneSince: num(data.zoneSince),
+    stats: {
+      fastestZone: num(data.stats && data.stats.fastestZone),
+      zoneYield: (data.stats && typeof data.stats.zoneYield === 'object' && data.stats.zoneYield) || {},
+    },
+    feats: (data.feats && typeof data.feats === 'object' && data.feats) || {},
     // Unknown ids are dropped rather than carried: a stale save must not unlock achievements
     // that no longer exist, and it must not create districts the config has never heard of.
     achievements: Array.isArray(data.achievements)

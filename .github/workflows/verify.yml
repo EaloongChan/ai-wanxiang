@@ -21,6 +21,10 @@ jobs:
           node-version: '20'
       - name: Verify
         run: npm run verify
+      # Same tests, but the run fails if coverage drops. The thresholds are the current
+      # floor, not an aspiration: raise them when the number goes up, never lower them.
+      - name: Coverage
+        run: npm run coverage
       - name: Explain on failure
         if: failure()
         run: |

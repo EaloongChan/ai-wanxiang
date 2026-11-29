@@ -17,10 +17,11 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
 import {
-  homePage, gamesIndexPage, gamePage, toolsIndexPage, toolPage, docPage, notFoundPage, gameShell, GAME_RUNTIME_ICONS,
+  homePage, gamesIndexPage, gamePage, toolsIndexPage, toolPage, docPage, changelogPage, notFoundPage, gameShell,
+  GAME_RUNTIME_ICONS,
 } from '../src/lib/pages.mjs';
 import { iconSprite, reserveIcons, resetIcons } from '../src/lib/icons.mjs';
-import { stringsFor } from '../src/lib/strings.mjs';
+import { T, stringsFor } from '../src/lib/strings.mjs';
 import { LANGS, LANG_ATTR, loc, pick } from '../src/lib/i18n.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -166,6 +167,27 @@ export function build({ quiet = false } = {}) {
   // an asset that is never requested costs nothing.
   write('assets/' + ASSET.beacon, beaconJs);
 
+
+
+  /* ---- search index: built from the data, not from the manifest, because every page needs
+     its hash before the pages are rendered. 25 entries is about 4 KB. */
+  {
+    const entries = [];
+    const add = (enTitle, enPath, zhTitle, zhPath, keywords = '') => entries.push({ e: [enTitle, enPath], z: [zhTitle, zhPath], k: keywords });
+    add(site.brand.name, '/', pick(site.brand, 'name', 'zh'), '/zh/', 'home arcade');
+    add(T('en', 'games.h1'), '/games/', T('zh', 'games.h1'), '/zh/games/', 'games play');
+    add(T('en', 'tools.h1'), '/tools/', T('zh', 'tools.h1'), '/zh/tools/', 'tools converter');
+    for (const g of games) add(g.name, g.path, pick(g, 'name', 'zh'), loc(g.path, 'zh'), `game idle ${g.id}`);
+    for (const t of tools) add(t.name, t.path, pick(t, 'name', 'zh'), loc(t.path, 'zh'), `tool ${t.id} ${(t.keywords || []).join(' ')}`);
+    for (const [slug, p] of Object.entries(docs)) {
+      if (slug.startsWith('$')) continue;
+      add(p.title, `/${slug}/`, pick(p, 'title', 'zh'), `/zh/${slug}/`, slug);
+    }
+    const json = JSON.stringify(entries);
+    ASSET.search = `search.${hash7(json)}.json`;
+    write('assets/' + ASSET.search, json);
+  }
+
   /* ---- games: one script per game per language = config + strings + logic + view + main ----
      A separate bundle per language keeps each one lean and removes any chance of the
      script drawing the wrong language after someone switches. The portal package uses
@@ -176,7 +198,10 @@ export function build({ quiet = false } = {}) {
     const achFile = path.join(DATA, 'games', g.id, 'achievements.json');
     if (fs.existsSync(achFile)) g.config.achievements = JSON.parse(fs.readFileSync(achFile, 'utf8'));
     g.scripts = {};
-    const code = bundle([`game/${g.id}/logic.js`, `game/${g.id}/view.js`, `game/${g.id}/main.js`]);
+    const code = bundle([
+      `game/${g.id}/logic.js`, `game/${g.id}/view.js`, 'lib/card.mjs', `game/${g.id}/share-card.js`,
+      `game/${g.id}/storage.js`, `game/${g.id}/main.js`,
+    ].filter((f) => fs.existsSync(path.join(SRC, f))));
     for (const lang of LANGS) {
       // Each bundle carries one language's text only: the other language's names would be dead weight.
       const config = JSON.parse(JSON.stringify(g.config, (key, value) => (key === 'zh' && lang !== 'zh' ? undefined : value)));
@@ -190,7 +215,22 @@ export function build({ quiet = false } = {}) {
   /* ---- tools: one script per tool per language = data + strings + core + ui ---- */
   for (const t of tools) {
     t.scripts = {};
-    const files = [`tools/${t.id}/core.js`, 'tools/shared-ui.js', `tools/${t.id}/ui.js`];
+    // Walk the tool's imports so a shared module is bundled exactly when it is used, and
+    // only the modules that exist. Bundling the diagrams into the prompt builder would ship
+    // code that page never runs; leaving them out of the sensitivity tool would break it.
+    const deps = new Set();
+    const visit = (file) => {
+      if (deps.has(file) || !fs.existsSync(path.join(SRC, file))) return;
+      deps.add(file);
+      for (const m of readSrc(file).matchAll(/^import[^'"]*['"]([^'"]+)['"]/gm)) {
+        if (m[1].startsWith('.')) visit(path.posix.join(path.posix.dirname(file), m[1]));
+      }
+    };
+    visit(`tools/${t.id}/ui.js`);
+    // Dependency order for the modules that can appear (a module is included only if reached).
+    const order = [`tools/${t.id}/core.js`, 'lib/card.mjs', 'tools/shared-ui.js', 'tools/url-state.js',
+      'tools/diagrams.js', 'tools/share-card.js'];
+    const files = [...order.filter((f) => deps.has(f)), ...deps].filter((f, i, all) => all.indexOf(f) === i);
     const code = bundle(files);
     for (const lang of LANGS) {
       // The tool's own id travels with the data so the page can report which tool was used.
@@ -219,7 +259,28 @@ export function build({ quiet = false } = {}) {
   /* ---- pages: English at the root, Chinese under /zh ----
      Each page is emitted twice with the same unlocalized path recorded in the manifest,
      which is what the sitemap uses to pair the two versions. */
-  const ctx = { site, games, tools, docs, updatedAt };
+  /* ---- service worker: precache the shell, not the whole site. A dozen files is enough for
+     a reader to land on the home page or the game offline. Written after the bundles exist,
+     because the precache list names their hashed files. ---- */
+  {
+    const precache = [
+      '/', '/zh/',
+      `/games/${games[0].id}/`, `/zh/games/${games[0].id}/`,
+      '/tools/', '/zh/tools/',
+      '/assets/' + ASSET.css, '/assets/' + ASSET.gameCss, '/assets/' + ASSET.js,
+      games[0].scripts.en, games[0].scripts.zh,
+      '/fonts/ibm-plex-sans-latin-400-normal.woff2', '/fonts/ibm-plex-mono-latin-500-normal.woff2',
+    ];
+    const version = `ealoong-${hash7(precache.join('|'))}`;
+    // replaceAll, not replace: the template's own comment mentions the placeholders first,
+    // and a single replace would leave the real assignment unsubstituted.
+    write('sw.js', readSrc('scripts/sw.template.js')
+      .replaceAll('__VERSION__', version)
+      .replaceAll('__PRECACHE__', JSON.stringify(precache)));
+  }
+
+  const changelog = readJSON('changelog.json');
+  const ctx = { site, games, tools, docs, changelog, updatedAt };
   const manifest = [];
   const emit = (path_, lang, render, meta = {}) => {
     // Every caller passes a directory path ("/games/"): without the trailing slash the
@@ -236,6 +297,7 @@ export function build({ quiet = false } = {}) {
     emit('/', lang, () => homePage(ctx, lang), { title: site.brand.name, type: 'home', lastmod: updatedAt });
     emit('/games/', lang, () => gamesIndexPage(ctx, lang), { title: 'Games', type: 'index', lastmod: updatedAt });
     emit('/tools/', lang, () => toolsIndexPage(ctx, lang), { title: 'Tools', type: 'index', lastmod: updatedAt });
+    emit('/changelog/', lang, () => changelogPage(ctx, lang), { title: T(lang, 'cl.title'), type: 'doc', lastmod: updatedAt });
     for (const g of games) emit(g.path, lang, () => gamePage(ctx, g, lang), { title: titleOf(g, lang), type: 'game', lastmod: latest(g.updated, updatedAt) });
     for (const t of tools) emit(t.path, lang, () => toolPage(ctx, t, lang), { title: titleOf(t, lang), type: 'tool', lastmod: latest(t.updated, updatedAt) });
     // Keys starting with "$" are notes for people editing the data, not pages.
@@ -280,10 +342,14 @@ export function build({ quiet = false } = {}) {
     const alts = LANGS.filter((l) => versions[l])
       .map((l) => `    <xhtml:link rel="alternate" hreflang="${LANG_ATTR[l]}" href="${base}${loc(m.path, l)}"/>`)
       .join('\n');
-    return `  <url>\n    <loc>${base}${loc(m.path, m.lang)}</loc>\n${alts}\n    <xhtml:link rel="alternate" hreflang="x-default" href="${base}${loc(m.path, 'en')}"/>\n    <lastmod>${m.lastmod}</lastmod>\n  </url>`;
+    // The share image travels with the entry: image search, and any tool that reads the
+    // sitemap, then knows what the page looks like without fetching it.
+    const slug = m.path === '/' ? 'home' : m.path.replace(/^\/|\/$/g, '').replace(/\//g, '-');
+    const image = `${base}/og/${m.lang === 'zh' ? 'zh-' : ''}${slug}.jpg`;
+    return `  <url>\n    <loc>${base}${loc(m.path, m.lang)}</loc>\n${alts}\n    <xhtml:link rel="alternate" hreflang="x-default" href="${base}${loc(m.path, 'en')}"/>\n    <image:image><image:loc>${image}</image:loc></image:image>\n    <lastmod>${m.lastmod}</lastmod>\n  </url>`;
   };
   const urls = [...byPath.values()].flatMap((versions) => LANGS.filter((l) => versions[l]).map((l) => urlEntry(versions[l]))).join('\n');
-  write('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${urls}\n</urlset>\n`);
+  write('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${urls}\n</urlset>\n`);
 
   write('_headers', `/*
   X-Content-Type-Options: nosniff
@@ -392,7 +458,10 @@ export function buildPortal({ quiet = false } = {}) {
 
   for (const g of games) {
     const config = readJSON(`games/${g.id}/config.json`);
-    const code = bundle([`game/${g.id}/logic.js`, `game/${g.id}/view.js`, `game/${g.id}/main.js`]);
+    const code = bundle([
+      `game/${g.id}/logic.js`, `game/${g.id}/view.js`, 'lib/card.mjs', `game/${g.id}/share-card.js`,
+      `game/${g.id}/storage.js`, `game/${g.id}/main.js`,
+    ].filter((f) => fs.existsSync(path.join(SRC, f))));
     // Portals are English-only, so this package carries the English strings.
     const prelude = `const LANG = "en";\nconst CONFIG = ${JSON.stringify(config)};\nconst SAVE_KEY = ${JSON.stringify(`${site.saveKeyPrefix || 'ealoong'}.${g.id}.save`)};\nconst STANDALONE = true;\nconst L10N = ${JSON.stringify(stringsFor('en', ['gr.']))};`;
     // Escaping here is about correctness, not trust: a quote in a game name or a "</script>"

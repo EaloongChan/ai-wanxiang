@@ -159,7 +159,7 @@ async function main() {
     [resolve(/^game\.[0-9a-f]{7}\.css$/, '游戏样式'), '游戏样式'],
     [resolve(/^game-.+\.[0-9a-f]{7}\.js$/, '游戏脚本'), '游戏脚本'],
     ['/fonts/ibm-plex-sans-latin-400-normal.woff2', '自托管字体'],
-    ['/og.png', '默认分享图'],
+    ['/og.jpg', '默认分享图'],
     ...games.map((g) => [g.cover, `封面 ${g.id}`]),
   ].filter(([p]) => p);
   for (const [pathname, name] of assets) {
